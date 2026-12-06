@@ -102,7 +102,7 @@ jobs:
           # Keep the upstream app version intact; add API-25 build metadata to
           # the APK version name and use the upstream version in the release tag.
           version="${base}-api25.${GITHUB_RUN_NUMBER}"
-          tag="api25-v${base}-run${GITHUB_RUN_NUMBER}-attempt${GITHUB_RUN_ATTEMPT}"
+          tag="api25-${base}-run${GITHUB_RUN_NUMBER}-attempt${GITHUB_RUN_ATTEMPT}"
           echo "base=${base}" >> "$GITHUB_OUTPUT"
           echo "name=${version}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
