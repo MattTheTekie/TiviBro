@@ -91,14 +91,22 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Set release version
+      - name: Set release version from package.json
         id: version
         run: |
-          base="$(node -p 'require("./package.json").version')"
+          base="$(node -e 'const p=require("./package.json"); if (!p.version) process.exit(1); process.stdout.write(p.version)')"
+          if ! [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid package.json version: $base"
+            exit 1
+          fi
+          # Keep the upstream app version intact; add API-25 build metadata to
+          # the APK version name and use the upstream version in the release tag.
           version="${base}-api25.${GITHUB_RUN_NUMBER}"
-          tag="api25-v${base}-run${GITHUB_RUN_NUMBER}"
+          tag="api25-v${base}-run${GITHUB_RUN_NUMBER}-attempt${GITHUB_RUN_ATTEMPT}"
+          echo "base=${base}" >> "$GITHUB_OUTPUT"
           echo "name=${version}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "Using upstream package.json version: ${base}"
 
       - name: Build phone release APK
         working-directory: android
