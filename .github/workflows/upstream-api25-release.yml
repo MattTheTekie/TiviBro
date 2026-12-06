@@ -1,6 +1,8 @@
 name: Upstream sync, API 25 patch, and Android releases
 
 on:
+  push:
+    branches: [main]
   schedule:
     - cron: '0 5 * * *'
   workflow_dispatch:
