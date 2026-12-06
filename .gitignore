@@ -1,0 +1,56 @@
+# dependencies and local tools
+node_modules
+tools/
+_unpack/
+
+# scratch workspace for superpowers plan execution (ledgers, briefs, review packages)
+.superpowers/
+
+# build output and local releases
+service/ffmpeg-bundle/
+service/smb-bundle/
+dist/
+releases/
+*.ipk
+
+# logs and test output
+logs/
+*.log
+tests/.shots/
+
+# private or third-party material that must never be pushed
+archive/
+docs/chat-history-*.md
+*.tgz
+*.tivibro
+Claude outputs/
+
+# OS clutter
+.DS_Store
+Thumbs.db
+
+# Demo recordings: raw captures and the synthetic streams (regenerate with scripts/demo)
+docs/media/raw/
+tests/mock/media/
+
+# old Node and Chromium builds for tests/engines/run.sh
+.engines/
+site/media/
+
+# the channel logo index (npm run logos); the Website workflow builds it on deploy
+site/logos/
+service/reminders.json
+site/view/shots.json
+service/guide-data/
+service/data/
+service/power.json
+service/helper-errors.json
+service/companion.json
+service/companion.json.tmp
+service/companion-settings.json
+service/companion-settings.json.tmp
+service/dev-away
+
+# the AI knowledge base, built by npm run ai (published at tivibro.app/ai/)
+tivibro-for-ai.md
+service/helper-state.json

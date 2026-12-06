@@ -1,0 +1,29 @@
+# TiviBro report relay (see worker.js).  Deploy: npx wrangler deploy  (from this folder)
+# The GitHub token is a secret, never in this file:  npx wrangler secret put GITHUB_TOKEN
+name = "tivibro-report"
+main = "worker.js"
+compatibility_date = "2026-10-01"
+workers_dev = true
+
+[vars]
+REPO = "ohmybahgosh/TiviBro"
+# The Discord server's bug bot (discord.js).  Public values; the bot token is a secret:
+#   npx wrangler secret put DISCORD_BOT_TOKEN
+DISCORD_GUILD_ID = "1578055199858106399"
+DISCORD_APP_ID = "1578059550425227355"
+DISCORD_PUBLIC_KEY = "22fe52a7574735b8763363d8051a91600f599e8ed1ada6449d4465520fb8f4c8"
+
+[[kv_namespaces]]
+binding = "RATE"
+id = "2f76b8ab389f45519c6fa4d7edc86506"
+
+[observability.logs]
+enabled = true
+invocation_logs = false
+
+# Install numbers and the GitHub history for tivibro.app/stats (see worker.js).  The key is a secret:
+# npx wrangler secret put STATS_KEY
+[[kv_namespaces]]
+binding = "STATS"
+id = "0939c9221424485ab6af6be00b1ee886"
+

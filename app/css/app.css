@@ -1,0 +1,2101 @@
+/* TiviBro: 10-foot UI designed at 1920x1080.
+   Performance rules: no blur, no filter, no box-shadow on anything that scrolls,
+   no transitions on list rows, transforms only for movement.  webOS composites
+   cheap flat layers well and chokes on everything else. */
+
+:root{
+  /* Midnight Electric */
+  --ink:#0b0e1a; --panel:#141a2e; --raised:#1d2540; --line:#2a3352;
+  --text:#e8ecf8; --muted:#8f9bbf; --dim:#5e6886;
+  --k-m:#b48cff; --k-s:#3ddc97; --k-n:#f2b33d; --k-c:#ff7eb6; --k-d:#33c9e1;
+  --accent:#5b8cff; --accent2:#33e1ff; --on-accent:#0b0e1a; --on-accent-dim:rgba(11,14,26,.7); --accent-text:#5b8cff; --warn:#f2b33d; --air:#e5484d; --ok:#3ddc97;
+  --row:76px; --grow:80px;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+/* Arabic (html.rtl, I18n.mark): the layout stays, but each paragraph of text runs its own way, so Arabic reads
+   right to left from the right edge, and a channel or title in Latin letters stays left to right. */
+html.rtl *{unicode-bidi:plaintext}
+html,body{width:1920px;height:1080px;overflow:hidden;background:var(--ink);color:var(--text);
+  font-family:"LG Smart UI","LG Smart_UI","Museo Sans","TiviBro Symbols",Roboto,"Segoe UI",sans-serif;font-size:26px;line-height:1.3}
+.hidden{display:none!important}
+#app{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;flex-direction:column}
+body.full #app{visibility:hidden}
+
+
+.view{flex:1;display:flex;min-height:0;padding:40px 56px 0 152px}
+.hints{height:64px;flex:none;display:flex;align-items:center;gap:36px;padding:0 56px 0 152px;color:var(--muted);font-size:23px;font-weight:600}
+.hints b{display:inline-block;width:20px;height:20px;border-radius:5px;margin-right:10px;vertical-align:-3px}
+.hints{overflow:hidden}
+.hints.tight{gap:22px;font-size:20px}
+.k-red{background:#d6453d}.k-green{background:#3fa85f}.k-yellow{background:#e0b630}.k-blue{background:#3d79d6}
+
+/* columns */
+.col{display:flex;flex-direction:column;min-height:0}
+.col-title{height:52px;color:var(--muted);font-size:24px;padding-left:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.groups{width:380px;margin-right:24px}
+.channels{width:760px;margin-right:32px}
+.info{flex:1;min-width:0}
+
+/* Numbers (issue #17): Settings > Appearance > Numbers can give every digit the same width, so the
+   buffer pill, channel numbers and times stop shifting, or a fixed-width style with a slashed zero.
+   Subsets of Roboto and Roboto Mono (Apache 2.0); only the digits and the colon ever use them. */
+@font-face{font-family:"TiviBro Digits";font-weight:400;src:url(../fonts/digits.woff) format("woff");unicode-range:U+0030-003A}
+@font-face{font-family:"TiviBro Digits";font-weight:700;src:url(../fonts/digits-bold.woff) format("woff");unicode-range:U+0030-003A}
+@font-face{font-family:"TiviBro Mono Digits";font-weight:400;src:url(../fonts/digits-mono.woff) format("woff");unicode-range:U+0030-003A}
+@font-face{font-family:"TiviBro Mono Digits";font-weight:700;src:url(../fonts/digits-mono-bold.woff) format("woff");unicode-range:U+0030-003A}
+body.nums-even,body.nums-even input{font-family:"TiviBro Digits","LG Smart UI","LG Smart_UI","Museo Sans","TiviBro Symbols",Roboto,"Segoe UI",sans-serif}
+body.nums-mono,body.nums-mono input{font-family:"TiviBro Mono Digits","LG Smart UI","LG Smart_UI","Museo Sans","TiviBro Symbols",Roboto,"Segoe UI",sans-serif}
+
+/* Symbols (↺ ★ ▶ ✓ …) for TVs whose fonts lack them; only these characters ever use it. */
+@font-face{font-family:"TiviBro Symbols";src:url(../fonts/symbols.woff) format("woff");unicode-range:U+2022,U+2039-203A,U+2190-21FF,U+2212,U+2500-25FF,U+2600-27BF}
+
+/* virtual list */
+.vlist{position:relative;flex:1;overflow:hidden;contain:strict}
+.vlist .row{position:absolute;left:0;right:0;height:var(--row);display:flex;align-items:center;padding:0 20px;gap:18px;
+  border-radius:10px;white-space:nowrap;will-change:transform}
+.vlist .row.sel{background:var(--panel)}
+.vlist.active .row.sel{background:var(--accent);color:var(--on-accent)}
+.vlist.active .row.sel .sub,.vlist.active .row.sel .num,.vlist.active .row.sel .tag{color:var(--on-accent-dim)}
+.vlist.active .row.sel .pbar{background:rgba(0,0,0,.18)}
+.vlist.active .row.sel .pbar i{background:var(--on-accent)}
+.row .num{width:64px;color:var(--dim);font-variant-numeric:tabular-nums;text-align:right;flex:none;white-space:nowrap;overflow:hidden}
+.row .num[data-l="5"],.gch .num[data-l="5"]{font-size:.78em;letter-spacing:-.5px}.row .num[data-l="6"],.gch .num[data-l="6"]{font-size:.64em;letter-spacing:-.5px}
+.row .logo{width:84px;height:52px;flex:none;object-fit:contain}
+.row .txt{min-width:0;flex:1;display:flex;flex-direction:column}
+.row .name{overflow:hidden;text-overflow:ellipsis}
+.row .sub{font-size:21px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.row .pbar{height:4px;background:var(--line);border-radius:2px;margin-top:5px;overflow:hidden}
+.row .pbar i{display:block;height:100%;background:var(--muted)}
+.row .tag{font-size:19px;color:var(--muted);flex:none}
+.row.playing .name::before{content:"";display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--accent);margin-right:12px;vertical-align:2px}
+/* On the highlighted row the accent is the background: the dot in the highlight's text colour so it shows. */
+.vlist.active .row.sel.playing .name::before{background:var(--on-accent)}
+.row.hid{opacity:.45}
+/* A playlist's name above its groups (several playlists on): a heading, never focused. */
+.vlist .row.ghead{color:var(--muted);font-size:22px;letter-spacing:.04em;text-transform:uppercase;align-items:flex-end;padding-bottom:10px;border-bottom:1px solid var(--line);background:transparent;cursor:default}
+.vlist .empty{position:absolute;top:24px;left:20px;right:20px;color:var(--muted);white-space:normal}
+
+/* preview + info */
+.preview-slot{width:612px;height:344px;background:#000;border-radius:12px}
+.info-now{margin-top:26px;font-size:30px;font-weight:600}
+.info-now small{display:block;font-size:22px;color:var(--muted);font-weight:400;margin-top:4px}
+.info-now p{font-size:22px;color:var(--muted);font-weight:400;margin-top:12px;max-height:200px;overflow:hidden}
+.info-next{margin-top:18px;font-size:22px;color:var(--muted)}
+
+/* the single video element */
+.stage{position:absolute;z-index:1;background:#000;overflow:hidden}
+.stage video{width:100%;height:100%;display:block;background:#000}
+/* The last picture held while a live channel reconnects (player.js holdFrame), and a small notice instead of Tuning. */
+.stage .vid-hold{position:absolute;top:0;left:0;width:100%;height:100%;display:none;background:#000}
+.stage .vid-hold.on{display:block}
+.stage.holding .spinner{align-items:flex-end;justify-content:flex-end;padding:0 36px 32px 0;font-size:22px}
+.stage.holding .spinner span{background:rgba(7,9,18,.78);padding:8px 16px;border-radius:20px}
+.stage.holding .spinner i{width:28px;height:28px;border-width:4px}
+.stage.preview{border-radius:12px}
+body.old-video .stage.preview{border-radius:0}
+.stage .cc{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:2;font-family:"DejaVu Sans Mono","Roboto Mono",monospace;line-height:1.25}
+.stage .cc-line{position:absolute;white-space:pre}
+.stage .cc-line span{background:rgba(0,0,0,.82);color:#fff;padding:.04em .28em}
+.stage.full{left:0!important;top:0!important;width:1920px!important;height:1080px!important;border-radius:0;z-index:5}
+.stage.off{visibility:hidden}
+.spinner span{white-space:pre-line;max-width:1400px;line-height:1.45;min-width:0}
+.spinner{position:absolute;top:0;right:0;bottom:0;left:0;display:flex;align-items:center;justify-content:center;gap:18px;color:var(--text);font-size:26px;pointer-events:none}
+/* flex:none: long text beside it (the guide's small picture) squeezed the circle into an oval (discussion #36). */
+.spinner i{flex:none;width:44px;height:44px;border-radius:50%;border:5px solid rgba(255,255,255,.2);border-top-color:var(--accent);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.vid-error{position:absolute;left:0;right:0;bottom:0;padding:18px 24px;background:rgba(0,0,0,.75);color:var(--text);font-size:22px}
+/* Under a fullscreen error: Hold OK sends a report with the log (views.js errorShown). */
+.vid-error-hint{margin-top:18px;font-size:22px;color:var(--muted)}
+/* Fullscreen: the message sits in the middle, clear of the info panel, and says what OK does */
+body.full .vid-error{left:50%;right:auto;bottom:auto;top:40%;transform:translate(-50%,-50%);width:1100px;padding:36px 48px;border-radius:16px;
+  background:rgba(11,14,26,.92);border:2px solid var(--line);font-size:30px;line-height:1.4;text-align:center}
+
+/* fullscreen OSD */
+.osd{position:absolute;left:0;right:0;bottom:0;z-index:6;padding:40px 80px 56px;background:linear-gradient(transparent,rgba(7,9,18,.92) 40%)}
+.osd-top{display:flex;align-items:baseline;gap:24px}
+/* The channel's logo before its number and name (discussion #239; Settings > Playback can turn it off). */
+.osd-chlogo{align-self:center;height:64px;max-width:150px;object-fit:contain;border-radius:10px}
+.osd-num{font-size:40px;color:var(--accent-text);font-variant-numeric:tabular-nums}
+.osd-name{font-size:44px;font-weight:700}
+.osd-logo{display:block;max-width:560px;max-height:110px;margin-bottom:6px;filter:drop-shadow(0 4px 16px rgba(0,0,0,.7))}
+.osd-group{font-size:24px;color:var(--muted)}
+.osd-prog{margin-top:14px;position:relative}
+/* Seek previews (seekprev.js): the movie at the time being sought, over the bar */
+.seekprev{position:absolute;bottom:200px;width:328px;transform:translateX(-50%);padding:4px;border-radius:14px;background:rgba(7,9,18,.92);box-shadow:0 10px 30px rgba(0,0,0,.6);pointer-events:none;z-index:2}
+.seekprev-pic{display:block;width:320px;height:180px;object-fit:cover;border-radius:10px;background:#000;opacity:0;transition:opacity 160ms ease}
+.seekprev.has .seekprev-pic{opacity:1}
+.seekprev.wait.has .seekprev-pic{opacity:.45}
+.seekprev.nopic{width:auto;padding:6px 18px}
+.seekprev.nopic .seekprev-pic{display:none}
+/* Skip intro and Up next (skipper.js): over the movie, bottom right, above the hints */
+.skipper{position:fixed;right:80px;bottom:150px;z-index:8;display:flex;align-items:center;gap:14px;padding:16px 22px 16px 30px;border-radius:999px;background:rgba(255,255,255,.94);color:#111;box-shadow:0 10px 30px rgba(0,0,0,.55);font-size:28px}
+.skipper small{font-size:20px;font-weight:600;color:#555;text-transform:none}
+.skipper b{font-weight:800}
+.skipper-key{font-size:18px;font-weight:700;padding:3px 10px;border-radius:8px;background:#111;color:#fff}
+/* The chapter strip (seekprev.js openChapters) */
+.chapsheet{position:fixed;left:0;right:0;bottom:0;z-index:9;padding:36px 80px 60px;background:linear-gradient(transparent,rgba(7,9,18,.96) 30%)}
+.chapsheet-title{font-size:30px;font-weight:700;color:#fff;margin-bottom:18px}
+.chapsheet-track{display:flex;gap:26px}
+.chapcard{width:320px;flex:none;opacity:.75;transition:transform 140ms ease,opacity 140ms ease}
+.chapcard.sel{opacity:1;transform:scale(1.06)}
+.chapcard-pic{display:block;width:320px;height:180px;object-fit:cover;border-radius:12px;background:#000;border:4px solid transparent;opacity:.35}
+.chapcard.has .chapcard-pic{opacity:1}
+.chapcard.sel .chapcard-pic{border-color:#fff}
+.chapcard.nopic{padding:18px 20px;border-radius:12px;background:rgba(255,255,255,.08);border:3px solid transparent}
+.chapcard.nopic.sel{border-color:#fff}
+.chapcard-name{font-size:24px;font-weight:600;color:#fff;margin-top:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.chapcard-time{font-size:20px;color:var(--muted);margin-top:2px;font-variant-numeric:tabular-nums}
+.chapmarks{position:absolute;height:6px;pointer-events:none}
+.chapmarks i{position:absolute;top:-3px;width:3px;height:12px;margin-left:-1px;border-radius:2px;background:rgba(255,255,255,.75)}
+.seekprev-time{text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:24px;font-weight:700;color:#fff;padding:6px 0 2px;font-variant-numeric:tabular-nums}
+.osd-now{font-size:30px}
+.osd-next{font-size:24px;color:var(--muted);margin-top:8px}
+/* Info pressed again on a live channel: what's on, in full (discussion #36) */
+.osd-more{display:none;margin-top:14px;max-width:1500px}
+.osd.more .osd-more{display:block}
+.osd-more .om-meta{font-size:22px;color:var(--accent);margin-bottom:6px}
+.osd-more .om-desc{font-size:24px;line-height:1.4;color:var(--text);opacity:.9;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
+.osd .bar{height:6px;background:rgba(255,255,255,.18);border-radius:3px;margin-top:12px;width:auto;overflow:hidden}
+.osd .bar i{display:block;height:100%;background:var(--accent2)}
+.osd.vod .bar{width:auto;height:8px;border-radius:4px}
+.osd-poster{float:left;width:96px;height:144px;object-fit:cover;border-radius:10px;margin:0 26px 0 0}
+.osd-poster:not([src]),.osd:not(.vod) .osd-poster{display:none}
+
+/* buffer meter: the one bold element.  A tally strip that tells you how much
+   cushion the player has right now, so "choppy" stops being a mystery. */
+.meter{position:absolute;top:40px;right:56px;z-index:7;display:flex;align-items:center;
+  background:rgba(7,9,18,.78);padding:8px 10px 8px 22px;border-radius:30px;font-size:21px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+/* Three parts of fixed width (discussion #36): numbers that change never move the bar.  Widths, not
+   tabular figures alone, as webOS 4's browser may not have them. */
+.meter-buf{display:flex;align-items:center;flex:none}
+.meter-label{margin-right:14px}
+/* "most 34s" just after the bar it belongs to, in a fixed width of its own (discussion #36). */
+.meter-most{flex:none;width:118px;padding-left:12px;font-size:18px;text-align:left;overflow:hidden}
+.meter-track{position:relative;display:block;flex:none;width:240px;height:34px;border-radius:17px;background:rgba(255,255,255,.14);overflow:hidden}
+.meter-track i{position:absolute;left:0;top:0;bottom:0;width:0;background:var(--ok);overflow:hidden;font-style:normal}
+.meter-secs{position:absolute;left:0;top:0;width:240px;line-height:34px;text-align:center;font-weight:700;color:var(--text)}
+.meter-track i .meter-secs{color:#0b0e1a}
+.meter.low .meter-track i{background:var(--warn)}
+.meter.crit .meter-track i{background:var(--air)}
+.meter-res,.meter-rate{flex:none;overflow:hidden;text-overflow:ellipsis;border-left:1px solid rgba(255,255,255,.16);padding:0 14px}
+.meter-res{width:260px;margin-left:16px;text-align:center}
+.meter-rate{width:156px;text-align:right}
+body:not(.full) .meter{top:auto;bottom:24px;right:auto}
+
+.zap-sides{position:fixed;right:48px;top:50%;transform:translateY(-50%);z-index:9;width:460px;display:flex;flex-direction:column;gap:6px;pointer-events:none}
+.zap-sides .zs-row{display:flex;align-items:center;gap:14px;padding:12px 18px;border-radius:14px;background:rgba(7,9,18,.72);color:var(--muted)}
+.zap-sides .zs-row.here{background:rgba(20,26,46,.92);border:2px solid var(--accent);color:var(--text)}
+.zap-sides .zs-arrow{width:58px;flex:none;font-size:18px;font-weight:700;color:var(--dim)}
+.zap-sides .zs-txt{min-width:0;flex:1}
+.zap-sides .zs-name{font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.zap-sides .zs-prog{font-size:19px;color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.zap-sides .here .zs-prog{color:var(--muted)}
+body:not(.full) .zap-sides{display:none}
+.zapnum{position:absolute;top:60px;left:80px;z-index:8;font-size:96px;font-weight:700;color:var(--accent-text);font-variant-numeric:tabular-nums;background:rgba(7,9,18,.8);padding:8px 32px;border-radius:16px}
+
+/* guide */
+#viewGuide{flex-direction:column}
+.guide-head{display:flex;height:56px;flex:none}
+.guide-group{width:420px;color:var(--muted);font-size:24px;padding-left:20px;line-height:56px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.guide-times{flex:1;position:relative;color:var(--muted);font-size:22px}
+.guide-times span{position:absolute;top:14px}
+.guide-body{flex:1;position:relative;overflow:hidden;contain:strict}
+.grow{position:absolute;left:0;right:0;height:var(--grow);display:flex;will-change:transform}
+.gch{width:420px;flex:none;display:flex;align-items:center;gap:14px;padding:0 16px;border-radius:10px;white-space:nowrap;overflow:hidden}
+.gch .num{width:56px;text-align:right;color:var(--dim);flex:none;white-space:nowrap;overflow:hidden}
+.gch .logo{width:70px;height:44px;object-fit:contain;flex:none}
+.gch span.n{overflow:hidden;text-overflow:ellipsis}
+.grow.moving .gch::before{box-shadow:inset 0 0 0 3px var(--accent)}
+/* Each channel on a card of its own, the height of the programmes beside it, so a row reads as one strip
+   instead of names stacked down the column.  Drawn behind the channel rather than with a margin, so the
+   schedule, the time bar and the now line keep their places. */
+.gch{position:relative}
+.gch::before{content:'';position:absolute;left:0;right:8px;top:4px;bottom:4px;border-radius:8px;background:rgba(255,255,255,.035);z-index:-1;pointer-events:none}
+.grow.sel .gch::before{background:var(--raised)}
+.grow.moving .gch .n::before{content:"⇅  ";color:var(--accent-text)}
+/* Show or hide channels, in the list itself: a tick on each row, unticked rows dimmed. */
+.vbox{display:none}
+.grow.vis .vbox,.row.vis .vbox{display:flex;flex:none;width:34px;height:34px;margin-left:auto;border:3px solid var(--accent);border-radius:8px;background:var(--accent);color:var(--on-accent);align-items:center;justify-content:center;font-size:22px;line-height:1}
+.grow.vis .vbox::before,.row.vis .vbox::before{content:'✓'}
+.grow.vis-off .vbox,.row.vis-off .vbox{background:transparent;border-color:var(--muted)}
+.grow.vis-off .vbox::before,.row.vis-off .vbox::before{content:''}
+.grow.vis-off .gch .n,.grow.vis-off .gch .logo,.grow.vis-off .gch .num,.grow.vis-off .gprogs{opacity:.4}
+.row.vis-off .name,.row.vis-off .sub,.row.vis-off img{opacity:.4}
+.grow.vis .gchips,.row.vis .tag,.row.vis .qtag{display:none}
+.vlist.active .row.sel.vis .vbox{border-color:var(--on-accent);background:var(--on-accent);color:var(--accent)}
+.vlist.active .row.sel.vis-off .vbox{background:transparent}
+.gprogs{flex:1;position:relative;overflow:hidden}
+.gp{position:absolute;top:4px;bottom:4px;background:var(--panel);border-radius:8px;padding:0 16px;display:flex;flex-direction:column;justify-content:center;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:24px;border-left:2px solid var(--ink);padding-left:18px;padding-right:18px;gap:4px}
+.gp.now{background:var(--raised)}
+.gp.focus{background:var(--accent);color:var(--on-accent)}
+.gp.none{color:var(--dim)}
+/* Now, as TiviMate draws it: one thin, soft line over the programmes, the whole height of the guide, from a
+   small dot on the time bar.  Thin and a little see-through, so crossing a title doesn't distract. */
+.gnow{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:var(--accent);opacity:.8;z-index:3;pointer-events:none;box-shadow:0 0 0 1px rgba(0,0,0,.35)}
+.gnowh{position:absolute;bottom:3px;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:var(--accent);top:auto!important}
+.gnow::after{content:'';position:absolute;left:0;top:0;right:0;bottom:0;background:rgba(255,255,255,.4)}  /* a lighter shade of the accent, so it shows on the selected programme too */
+/* guide top: details left, preview window right */
+.guide-top{display:flex;gap:40px;height:300px;flex:none;padding:6px 0 14px}
+.guide-detail{flex:1;min-width:0;padding:8px 20px;color:var(--muted);font-size:23px;overflow:hidden;display:flex;flex-direction:column}
+.guide-detail b{display:block;color:var(--text);font-size:36px;line-height:1.2;margin-bottom:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gd-meta{color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.guide-detail p.gd-desc{margin-top:12px;color:var(--text);opacity:.85;font-size:24px;line-height:1.35;max-height:none;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.gd-ok{margin-top:auto;color:var(--accent-text);font-size:22px}
+.guide-preview{width:496px;height:279px;flex:none;border-radius:12px;background:var(--panel);display:flex;align-items:center;justify-content:center;text-align:center;color:var(--dim);font-size:22px;line-height:1.5}
+/* two-line programme cells */
+.gp .gt{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.gp .gs{display:block;font-size:19px;color:var(--muted);white-space:nowrap;overflow:hidden;max-width:100%}
+.gp.focus .gs{color:var(--on-accent-dim)}
+body.guide1 .gp .gs{display:none}
+.grow.playing .gch .n{color:var(--accent-text)}
+.grow.playing .gch .n::before{content:'▶ ';font-size:18px}
+/* group switcher above the channel column */
+.guide-group{display:flex;align-items:center;gap:10px;padding:0 12px;border-radius:28px;margin:4px 0;color:var(--text);line-height:1.2}
+.guide-group.focus{background:var(--accent);color:var(--on-accent)}
+
+/* settings */
+.set-nav{width:450px;margin-right:36px;display:flex;flex-direction:column;gap:3px}
+/* flex:none: with 18 sections the column is taller than the screen allows, and the rows shrank to fit from the
+   bottom, so each label sat low in its box (discussion #36).  Rows sized to fit instead: 39 px, the text centred,
+   so all 19 sections and Search fit above the hint bar (with Sports, 43 px rows ran under it). */
+.set-nav div{flex:none;padding:6px 22px;line-height:27px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border-radius:10px;color:var(--muted)}
+.set-nav div.on{color:var(--text);background:var(--panel)}
+/* Search settings: the first row of the menu, with a magnifier (the TiviBro Symbols font draws none, so CSS does). */
+.set-nav .nav-find{position:relative;padding-left:58px}
+.set-nav .nav-find::before{content:"";position:absolute;left:22px;top:50%;width:14px;height:14px;margin-top:-11px;border:3px solid currentColor;border-radius:50%}
+.set-nav .nav-find::after{content:"";position:absolute;left:38px;top:50%;width:3px;height:10px;margin-top:2px;background:currentColor;transform:rotate(-45deg);border-radius:2px}
+.set-nav.active div.on{background:var(--accent);color:var(--on-accent)}
+/* A page's list (settings.js navList): back, the page's name, then its parts. */
+/* With a page's parts only in the list (no long list of sections since the Settings home), they can be bigger. */
+.set-nav div:not(.nav-back):not(.nav-title){font-size:31px;line-height:38px;padding:10px 24px}
+/* A part's name wraps to a second line instead of being cut ("How your guide is built, in this order", and longer in other languages). */
+.set-nav div:not(.nav-back):not(.nav-title):not(.nav-find){white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+/* The settings themselves a little bigger than the rest of the app (26 px), for the same reason. */
+#viewSettings .opt .ol{font-size:29px}
+#viewSettings .opt .ol small{font-size:23px}
+#viewSettings .opt .ov{font-size:27px}
+.set-nav .nav-back{color:var(--muted);font-size:24px}
+.set-nav .nav-title{font-size:34px;font-weight:700;color:var(--text);line-height:1.2;white-space:normal;padding:10px 22px 14px;margin-bottom:6px;border-bottom:2px solid rgba(255,255,255,.08);border-radius:0}
+.set-body{flex:1;overflow:hidden;position:relative}
+/* Settings with the channel still playing (views.js pip): the picture and what's on, in a 400 px column at the top
+   right (the help panel's column, which moves down under it), on a page and on the home alike, so it is never drawn
+   over the settings nor squeezed beside them.  The home's sections make room for it. */
+.set-main{flex:1;min-width:0;display:flex;flex-direction:column}
+/* No z-index: the picture (#stage, z-index 1) is drawn over the box saved for it, never under it (it was all black, sound only). */
+.set-now{display:none;position:absolute;top:84px;right:56px;width:400px;flex-direction:column;gap:14px}
+#viewSettings.pip .set-now{display:flex}
+.set-now .set-preview{width:400px;height:225px}
+#viewSettings.pip.home .set-home{padding-right:454px}
+.set-now-info{flex:1;min-width:0;display:flex;flex-direction:column;justify-content:flex-start;padding:0 6px;overflow:hidden}
+.set-now-info .sn-l{color:var(--muted);font-size:22px}
+.set-now-info .sn-c{font-size:28px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.set-now-info .sn-p{color:var(--muted);font-size:24px;margin-top:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+/* Search's corner picture: right of the 1300 px search column. */
+.srch-now{display:none;position:fixed;right:56px;top:84px;width:400px}
+#viewSearch.pip .srch-now{display:block}
+.srch-now .set-preview{width:400px;height:225px}
+.srch-now .set-now-info{padding:16px 4px 0;justify-content:flex-start}
+.srch-now .set-now-info .sn-c{font-size:28px}
+.set-now-info .sn-h{color:var(--accent-text);font-size:22px;margin-top:10px}
+body.pointer .set-preview{cursor:pointer}
+.set-preview{width:448px;height:252px;flex:none;border-radius:12px;background:#000}
+/* Room for the clock (top right): a focused row at the top must not cover it. */
+#viewSettings{padding-top:84px;position:relative}
+.set-scroll{position:absolute;left:0;right:0;top:0;will-change:transform}
+.opt{display:flex;align-items:center;min-height:80px;padding:12px 24px;border-radius:10px;gap:24px}
+.opt .ol{flex:1;min-width:0}
+.opt .ol small{display:block;color:var(--muted);font-size:21px;margin-top:4px;white-space:normal}
+.opt .ov{color:var(--accent-text);flex:none;max-width:640px;text-align:right;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* A long value scrolls across on the focused row (settings.js valueMarquee); a ◀ ▶ value's words get room of their own. */
+.opt.cyc .ov > span:not(.ar){display:inline-block;max-width:520px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;vertical-align:bottom}
+.opt .ov.mq,.opt.cyc .ov > span.mq{text-overflow:initial}
+.opt .ov .mqi{display:inline-block;white-space:nowrap}
+.sh-tile .mq,.sh-chip .mq{text-overflow:initial}
+.sh-tile .mqi,.sh-chip .mqi{display:inline-block;white-space:nowrap;font:inherit;color:inherit;min-height:0;overflow:visible}
+/* A value you don't change with ◀ ▶ (facts: a folder, a command, a longer translation) wraps rather than being cut off. */
+.opt:not(.cyc) .ov{white-space:normal;overflow-wrap:break-word;word-break:break-word;max-width:560px}
+.opt.focus{background:var(--raised);box-shadow:inset 6px 0 0 var(--accent)}
+/* The row ▶ goes to while the list on the left has the focus (settings.js rows()). */
+.opt.here{box-shadow:inset 4px 0 0 var(--accent)}
+.opt.focus .ov{color:var(--text)}
+/* ◀ ▶ values: arrows on the focused row say "change me with left and right" */
+.opt .ar{display:inline-block;width:34px;text-align:center;color:var(--accent-text);visibility:hidden;font-weight:600}
+.opt.focus .ar{visibility:visible}
+.opt .sw{display:inline-block;width:26px;height:26px;border-radius:50%;margin-right:12px;vertical-align:-4px;border:2px solid rgba(255,255,255,.35)}
+.opt.head{min-height:56px;color:var(--muted);font-size:22px;padding-top:24px}
+/* Install the update (Settings > Updates): the theme's "go" colour (--ok), a tint and a NEW badge, filled in when focused */
+.trakt-qr{display:flex;align-items:center;gap:28px;margin:8px 0 12px;padding:4px 18px}.trakt-qr-img{width:300px;height:300px;background:#fff;border-radius:12px;padding:8px;flex:none}.trakt-qr-img svg{width:100%;height:100%;display:block}.trakt-qr-t{display:flex;flex-direction:column;gap:10px;font-size:28px}.trakt-qr-t span{color:var(--muted);font-size:23px}
+.opt.dim.trakt-code{opacity:1}.opt.trakt-code .ol{color:var(--text)}.opt.trakt-code .ov{color:var(--text);font-size:34px;font-weight:800;letter-spacing:6px}
+.opt.update-go{position:relative;box-shadow:inset 0 0 0 3px var(--ok);margin:6px 0}
+.opt.update-go::before{content:'';position:absolute;top:0;right:0;bottom:0;left:0;border-radius:10px;background:var(--ok);opacity:.14;pointer-events:none}
+.opt.update-go .ol{font-weight:700;color:var(--ok)}
+.opt.update-go .ov{color:var(--ink);background:var(--ok);font-weight:800;font-size:20px;letter-spacing:2px;padding:4px 14px;border-radius:999px}
+.opt.update-go.focus{background:var(--ok);box-shadow:0 0 0 4px var(--text)}
+.opt.update-go.focus::before{opacity:0}
+.opt.update-go.focus .ol,.opt.update-go.focus .ol small{color:var(--ink)}
+.opt.update-go.focus .ov{background:var(--ink);color:var(--ok)}
+.opt.dim{opacity:.45}
+.prev-table{padding:8px 24px 24px;font-size:22px}
+.prev-table div{display:flex;gap:18px;padding:4px 0}
+.prev-table .a{width:48%;color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.prev-table .b{width:48%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+
+/* setup */
+.setup{position:absolute;top:0;right:0;bottom:0;left:0;z-index:20;background:var(--ink);padding:120px 0 0 240px;overflow:hidden}
+.setup.kb{padding-bottom:620px}
+.field .eye{flex:none;width:90px;text-align:center;color:var(--muted);font-size:22px;cursor:pointer}
+.field.focus .eye{color:var(--accent-text)}
+.setup h1{font-size:56px;margin-bottom:12px}
+.setup p.lead{color:var(--muted);margin-bottom:48px;max-width:1100px}
+.field{display:flex;align-items:center;width:1300px;min-height:84px;padding:0 24px;border-radius:12px;gap:24px;margin-bottom:6px}
+.field label{width:300px;color:var(--muted);flex:none}
+.field input,.field .val{flex:1;background:var(--panel);border:2px solid var(--line);color:var(--text);font:inherit;padding:12px 18px;border-radius:8px;outline:none}
+.field.focus{background:var(--raised)}
+.field.focus input,.field.focus .val{border-color:var(--accent)}
+/* A value picked with ◀ ▶ (setup: language, type, connection) */
+.field .val.pick{display:flex;align-items:center;gap:18px}
+.field .val.pick .pv{flex:1}
+.field .val.pick .arr{flex:none;color:var(--dim);font-size:24px;cursor:pointer}
+.field.focus .val.pick .arr{color:var(--accent-text)}
+.btn{display:inline-block;padding:16px 40px;border-radius:40px;background:var(--raised);margin:24px 18px 0 24px}
+.btn.focus{background:var(--accent);color:var(--on-accent)}
+.setup .msg{margin:28px 24px;color:var(--muted);min-height:40px}
+.setup .msg.err{color:var(--air)}
+
+/* modal */
+.modal{position:absolute;top:0;right:0;bottom:0;left:0;z-index:30;background:radial-gradient(ellipse at center,rgba(7,9,18,.62),rgba(7,9,18,.86));display:flex;align-items:center;justify-content:center}
+/* A floating card: a lighter top edge, a deep shadow and a short rise as it opens. */
+.modal-box{width:900px;max-height:860px;background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,0) 140px),var(--panel);border-radius:26px;padding:34px 22px 22px;display:flex;flex-direction:column;
+  box-shadow:0 30px 80px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.07),inset 0 1px 0 rgba(255,255,255,.08)}
+.modal-box.enter{animation:menuIn .16s ease-out}
+@keyframes menuIn{from{opacity:0;transform:translateY(18px) scale(.985)}to{opacity:1;transform:none}}
+/* Menus (UI.menu) as a panel down the right: the picture stays in view on the left.  Tabs across the top when the
+   rows carry them (the player's Options: Sound and picture, Channel, Organize, Guide). */
+/* The shade beside a side menu.  A long, dark gradient shows steps (bands) on a big TV, so a faint grain on top
+   (img/dither.png: white at 0 to 3 of 255) breaks them up. */
+.modal.side{justify-content:flex-end;align-items:stretch;background:url(../img/dither.png),linear-gradient(90deg,rgba(7,9,18,0) 25%,rgba(7,9,18,.72))}
+.modal.side .modal-box{width:780px;max-height:none;height:100%;box-sizing:border-box;border-radius:0;padding:56px 26px 32px;
+  box-shadow:-30px 0 80px rgba(0,0,0,.5),-1px 0 0 rgba(255,255,255,.08)}
+.modal.side .modal-box.enter{animation:sideIn .18s ease-out}
+@keyframes sideIn{from{opacity:0;transform:translateX(40px)}to{opacity:1;transform:none}}
+/* A notice the TV brings up by itself (UI.menu opts.notice: a reminder, a close game): a small card in the bottom
+   right over the picture, not the full-height panel.  The rest of the screen isn't dimmed. */
+.modal.notice{justify-content:flex-end;align-items:flex-end;padding:0 64px 64px;box-sizing:border-box;background:linear-gradient(135deg,rgba(7,9,18,0) 55%,rgba(7,9,18,.55))}
+.modal.notice .modal-box{width:640px;max-height:560px;padding:26px 14px 12px;border-radius:24px}
+.modal.notice .modal-box.enter{animation:noticeIn .2s ease-out}
+.modal.notice .modal-title{font-size:27px;padding:0 18px 2px}
+.modal.notice .modal-sub{font-size:20px;padding:0 18px;white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.modal.notice .modal-body{margin-top:12px;padding-top:8px}
+.modal.notice .mi{padding:11px 18px}
+@keyframes noticeIn{from{opacity:0;transform:translateY(30px)}to{opacity:1;transform:none}}
+.mtabs{display:flex;gap:4px;padding:0 10px;margin-top:22px;border-bottom:1px solid rgba(255,255,255,.08);flex:none}
+.mtabs div{font-size:24px;font-weight:500;color:var(--muted);padding:12px 18px 14px;border-bottom:4px solid transparent;cursor:pointer;white-space:nowrap}
+.mtabs div.on{color:var(--text);font-weight:600;border-bottom-color:var(--accent)}
+.modal-box.tabbed .modal-body{margin-top:6px;border-top:none}
+.modal-title{font-size:32px;font-weight:700;padding:0 22px 4px;line-height:1.2}
+.modal-sub{font-size:22px;color:var(--muted);padding:0 22px 2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.modal-sub span{display:inline-block;white-space:nowrap}
+.modal-title+.modal-sub{margin-top:2px}
+.modal-body{overflow:hidden;position:relative;flex:1;min-height:0;margin-top:18px;padding-top:14px;border-top:1px solid rgba(255,255,255,.07)}
+/* More of the list above or below: a fade at that edge. */
+.modal-body.more-up{-webkit-mask-image:linear-gradient(transparent,#000 46px);mask-image:linear-gradient(transparent,#000 46px)}
+.modal-body.more-down{-webkit-mask-image:linear-gradient(#000 calc(100% - 56px),rgba(0,0,0,.22));mask-image:linear-gradient(#000 calc(100% - 56px),transparent)}
+.modal-body.more-up.more-down{-webkit-mask-image:linear-gradient(transparent,#000 46px,#000 calc(100% - 56px),rgba(0,0,0,.22));mask-image:linear-gradient(transparent,#000 46px,#000 calc(100% - 56px),rgba(0,0,0,.22))}
+.mi{padding:15px 22px;border-radius:14px;display:flex;align-items:center;justify-content:space-between;margin-bottom:4px;transition:background-color .08s}
+.mi span{min-width:0;flex:1;margin-right:20px}
+.mi.focus{background:var(--accent);color:var(--on-accent);box-shadow:0 8px 22px rgba(0,0,0,.35)}
+/* An icon in front of each row, when the menu has them (ui.js MICONS). */
+.mi .mic{flex:none;width:42px;height:42px;margin-right:18px;border-radius:12px;background:rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;color:var(--accent-text)}
+.mi .mic svg{width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+.mi .mic svg .fill{fill:currentColor}
+.mi.focus .mic{background:rgba(0,0,0,.14);color:var(--on-accent)}
+.mi.danger span{color:var(--air)}
+.mi.danger.focus{background:var(--air)}
+.mi.danger.focus span{color:#fff}
+/* A heading in a menu: the look of a Settings section heading (.opt.head) */
+.mh{color:var(--muted);font-size:20px;letter-spacing:.06em;text-transform:uppercase;padding:22px 22px 8px}
+.mh.ind{padding-left:22px}
+.mh:first-child{padding-top:2px}
+.mi small{color:var(--muted);flex:none;max-width:42%;text-align:right;font-size:21px}
+/* A longer note goes under the label (it used to wrap into a narrow column at the right). */
+.mi.two{flex-wrap:wrap}
+.mi.two small{flex:none;width:100%;max-width:none;text-align:left;margin-top:2px;line-height:1.3}
+.mi.two.ind small{padding-left:60px}
+/* Its details under it, full width (subtitle search results, discussion #19: a long release name squeezed
+   the downloads and frame rate beside it). */
+.mi.stack{flex-direction:column;align-items:stretch}
+.mi.stack small{margin-top:4px}
+.mi.stack small{max-width:none;text-align:left}
+.panel-text{color:var(--text);max-width:1100px;margin:0 0 28px;line-height:1.45;font-size:30px}
+.mi.focus small{color:var(--on-accent-dim)}
+.modal input{width:100%;background:var(--ink);border:2px solid var(--accent);color:var(--text);font:inherit;padding:14px 18px;border-radius:8px;outline:none;margin-bottom:18px}
+
+.toast{position:absolute;left:50%;bottom:90px;transform:translateX(-50%);z-index:40;background:var(--raised);padding:16px 32px;border-radius:40px;font-size:24px}
+/* Full screen: near the top, clear of the subtitles (discussion #35) and below the buffer pill. */
+body.full .toast{bottom:auto;top:118px}
+
+/* ---------- v0.2 additions ---------- */
+.row .tag{min-width:20px;text-align:right}
+.row.picked{box-shadow:inset 6px 0 0 var(--accent)}
+.row.moving{box-shadow:inset 0 0 0 3px var(--accent)}
+.row.moving .name::before{content:"⇅  ";color:var(--accent-text)}
+.vlist.active .row.sel.moving .name::before{color:inherit}
+.row.picked .name::after{content:"  selected";font-size:19px;color:var(--accent-text)}
+.vlist.active .row.sel.picked .name::after{color:var(--on-accent)}
+
+/* channel list over fullscreen video */
+.overlay{position:absolute;top:0;left:0;bottom:0;width:860px;z-index:9;background:rgba(10,15,22,.9);padding:40px 32px 32px;display:flex;flex-direction:column}
+.ov-title{height:56px;color:var(--muted);font-size:26px;padding-left:20px}
+.overlay .vlist{flex:1}
+
+
+/* PIN pad */
+.pinrow{display:flex;gap:24px;justify-content:center;padding:20px 0 28px}
+.pinbox{width:96px;height:110px;border-radius:12px;background:var(--ink);border:3px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:60px}
+.pinbox.focus{border-color:var(--accent)}
+
+/* guide extras */
+body.dimpast .gp.past{color:var(--dim)}
+
+
+/* search */
+#viewSearch{flex-direction:column}
+.search-wrap{display:flex;flex-direction:column;flex:1;min-height:0;width:1300px}
+.search-input{background:var(--panel);border:3px solid var(--line);color:var(--text);font:inherit;font-size:32px;padding:16px 24px;border-radius:12px;outline:none;margin-bottom:24px}
+.search-input.focus{border-color:var(--accent)}
+.search-list{flex:1}
+.search-input{margin-bottom:16px}
+.search-chips{display:flex;flex-wrap:wrap;margin-bottom:18px}
+.schip{font-size:24px;padding:8px 20px;border-radius:999px;background:var(--panel);color:var(--muted);border:2px solid var(--line);margin-right:12px}
+.schip.on{color:var(--text);border-color:var(--accent-text)}
+.schip.focus{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+
+/* vod */
+.vod-items .row .poster{width:48px;height:68px;object-fit:cover;border-radius:4px;flex:none}
+.vod-info{color:var(--text);padding-top:44px}
+.vod-poster{width:240px;height:356px;object-fit:cover;border-radius:10px;float:right;margin:0 0 16px 24px}
+.vod-info h2{font-size:34px;margin-bottom:10px}
+.vod-meta{color:var(--muted);font-size:22px;margin-bottom:8px}
+.vod-plot{font-size:23px;color:var(--muted);margin:14px 0;max-height:330px;overflow:hidden}
+
+/* diagnostics */
+.diag{position:absolute;top:0;left:0;right:0;bottom:0;z-index:50;background:var(--ink);padding:48px 64px;display:flex;flex-direction:column}
+.diag-title{font-size:32px;font-weight:700;margin-bottom:18px}
+.diag-body{flex:1;overflow:hidden;font-family:"DejaVu Sans Mono",Consolas,monospace;font-size:20px;line-height:1.55}
+.diag-body .dl{white-space:pre-wrap;word-break:break-all;color:var(--text)}
+.diag-body .dl.good{color:var(--ok)} .diag-body .dl.bad{color:var(--air)} .diag-body .dl.warn{color:var(--warn)} .diag-body .dl.sep{color:var(--dim)}
+.diag-hint{color:var(--dim);font-size:20px;margin-top:12px;white-space:pre}
+.setup .net{margin:8px 24px 0;color:var(--muted);font-size:22px;max-width:1260px}
+.setup.withjoin .net{max-width:960px}
+.setup .net.err{color:var(--air)}
+
+.guide-body.empty::after{content:attr(data-empty);position:absolute;top:120px;left:0;right:0;text-align:center;color:var(--muted);font-size:30px}
+
+/* fullscreen button legend */
+.osd-keys{display:flex;flex-wrap:wrap;gap:12px 34px;margin-top:22px;font-size:22px;color:var(--muted)}
+.osd-keys b{display:inline-block;width:18px;height:18px;border-radius:4px;margin-right:10px;vertical-align:-2px}
+/* pointer (Magic Remote) */
+body.pointer .clickable,body.pointer .tab,body.pointer .row,body.pointer .opt,body.pointer .mi,body.pointer .grow,body.pointer .btn,body.pointer .set-nav>div{cursor:pointer}
+body.pointer .clickable:hover{color:var(--text)}
+body.pointer .tab:hover{color:var(--text)}
+body.pointer .set-nav>div:hover{color:var(--text)}
+.osd-keys span,.hints span{white-space:pre}
+
+/* ---------- side menu ---------- */
+.sidenav{position:absolute;left:-16px;top:0;bottom:0;width:120px;z-index:4;display:flex;flex-direction:column;padding:36px 0 28px 16px;
+  background:linear-gradient(90deg,#080b16 0%,#080b16 74%,rgba(8,11,22,0) 100%);overflow:hidden}   /* starts 16px past the screen's left edge (a TV's picture position can move the app a little), so no backdrop shows beside it */
+body.nav-open .sidenav{width:436px;background:#080b16;z-index:35}
+/* The groups column under the open menu: hidden, so a long group name doesn't peek out beside it. */
+body.nav-open #viewLive .col.groups{visibility:hidden}
+body.nav-hidden .sidenav,body.full .sidenav{visibility:hidden}
+.sidenav .brand{display:flex;align-items:center;gap:18px;padding:0 0 0 43px;height:56px;font-size:32px;font-weight:700;white-space:nowrap;margin-bottom:28px}
+.sidenav .brand .mark{width:44px;height:38px;object-fit:contain;flex:none;margin-left:-13px}
+.loadbrand{display:block;height:220px;margin:0 auto 40px}
+/* The loading screen (app.js loading): the logo, large, and its line centred on the whole screen, on black like the
+   launch image (img/splash.png) before it. */
+.setup.loadscreen{background:#000;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.setup.loadscreen p.lead{margin:0 auto;max-width:1300px}
+.sidenav .tabs{display:flex;flex-direction:column;gap:6px}
+.sidenav .lbl{white-space:nowrap;opacity:0;overflow:hidden;text-overflow:ellipsis;max-width:310px}   /* wide enough for "Signaler un problème" */
+body.nav-open .sidenav .lbl{opacity:1}
+.tab{display:flex;align-items:center;gap:22px;height:68px;margin:0 16px;padding:0 20px;border-radius:14px;color:var(--muted);font-size:28px;white-space:nowrap}
+.tab .ico{width:32px;height:32px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.tab.on{color:var(--text)}
+.tab.on .ico{stroke:var(--accent)}
+.tab.focus{background:var(--accent);color:var(--on-accent)}
+.tab.focus .ico{stroke:var(--on-accent)}
+.sidenav .clock{margin-top:auto;padding-left:22px;font-size:26px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+
+/* ---------- guide (home) ---------- */
+#viewGuide{padding:28px 56px 0 56px}
+body:not(.nav-hidden) #viewGuide .guide-top{padding-left:96px}
+.guide-top{display:flex;gap:44px;height:322px;flex:none;padding:0 0 18px}
+.guide-preview{width:528px;height:297px;flex:none;order:0}
+.guide-detail{order:1;padding:4px 0 0}
+.guide-detail b{font-size:40px}
+.gd-meta{font-size:24px;margin-top:2px}
+.gd-meta .sep{color:var(--dim);margin:0 12px}
+/* Movies (movies.js): the poster at the right of the details, a line under the times, a tag in the grid. */
+.guide-detail{position:relative}
+.guide-detail.has-poster{padding-right:228px;overflow:visible}
+.guide-detail .gd-poster{position:absolute;right:8px;top:52px;width:180px;height:270px;object-fit:cover;border-radius:12px;background:var(--raised);box-shadow:0 10px 28px rgba(0,0,0,.45);z-index:2}
+.gd-meta.gd-movie{color:var(--accent-text)}
+.gp.mv .gs::before{content:'Movie  ·  ';color:var(--accent-text)}
+.gp.mv.focus .gs::before{color:inherit}
+.gd-badge{display:inline-block;padding:2px 12px;border-radius:8px;background:var(--raised);color:var(--text);font-size:20px;margin-right:10px}
+.gd-badge.cu{background:#1d3b2e;color:#7fe0ae}
+/* Live: the accent colour with a small dot, not a warning red. */
+.gd-badge.live{background:transparent;color:var(--accent-text);box-shadow:inset 0 0 0 2px var(--accent);padding-left:30px;position:relative}
+.gd-badge.live::before{content:'';position:absolute;left:12px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:var(--accent)}
+.gd-mini{display:inline-block;vertical-align:middle;width:110px;height:4px;margin:0 14px 0 16px;border-radius:2px;background:rgba(255,255,255,.18);overflow:hidden}
+.gd-mini i{display:block;height:100%;background:var(--text)}
+.guide-detail p.gd-desc{-webkit-line-clamp:3}
+.gd-now{margin-top:auto;font-size:21px;color:var(--muted)}
+.gd-now b{display:inline;font-size:21px;color:var(--accent-text);margin:0}
+.guide-detail>*{flex-shrink:0}  /* nothing squeezed and cut through a line: fitDetail() shortens the summary instead */
+.guide-wrap{flex:1;position:relative;min-height:0}
+.guide-wrap .guide-body{position:absolute;top:0;left:0;right:0;bottom:0}
+:root{--grow:100px}
+.gch .logo{width:104px;height:62px;object-fit:contain;flex:none}
+.gch{gap:16px}
+.gch .cu{flex:none;font-size:18px;color:#7fe0ae;border:1px solid #2f6b50;border-radius:6px;padding:0 6px;margin-left:auto}
+/* What has aired of what's on now: a slight lighter shade up to the now line, as TiviMate does, under the
+   text and the category colour; with Line and progress bar, also a bar along the bottom ending at the line. */
+.gp .gfill{position:absolute;left:0;top:0;bottom:0;pointer-events:none;border-radius:inherit;border-top-right-radius:0;border-bottom-right-radius:0}
+.gp .gfill::before{content:'';position:absolute;left:0;top:0;right:0;bottom:0;background:rgba(255,255,255,.06);border-radius:inherit}
+.gp.focus .gfill::before{background:var(--on-accent);opacity:.1}
+.gp .gfill::after{content:'';position:absolute;left:0;right:0;bottom:0;height:4px;background:var(--accent);border-radius:0 2px 2px 0}
+.gp.focus .gfill::after{background:var(--on-accent);opacity:.6}
+/* The day in the time bar when it isn't today ("Tomorrow 8:00pm"), and at midnight. */
+#guideTimes .gday{font-weight:700;color:var(--accent-text);margin-right:10px}
+/* Where a jump landed (Rewind, Fast-forward, Jump to…), for a moment. */
+.gjump{position:absolute;left:60px;top:352px;z-index:6;padding:6px 22px;border-radius:24px;background:var(--accent);color:var(--on-accent);font-size:24px;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.5);pointer-events:none;white-space:pre}
+/* A long title on the focused programme scrolls across (views.js progMarquee). */
+.gp .gt b{font-weight:inherit}
+.gp .gt.mq{text-overflow:initial}
+.gp .gt.mq b{display:inline-block}
+/* Colour by category (Settings > Guide): an edge in the programme's colour, and the legend in the time bar. */
+/* The category stripe is its own layer after the cell's contents, so the aired-so-far shading on what's on
+   now (.gfill) never covers it. */
+.gp.k-m::after,.gp.k-s::after,.gp.k-n::after,.gp.k-c::after,.gp.k-d::after{content:'';position:absolute;left:7px;top:14px;bottom:14px;width:5px;border-radius:3px;pointer-events:none}
+.gp.k-m::after{background:var(--k-m)}.gp.k-s::after{background:var(--k-s)}.gp.k-n::after{background:var(--k-n)}.gp.k-c::after{background:var(--k-c)}.gp.k-d::after{background:var(--k-d)}
+.gp.k-m,.gp.k-s,.gp.k-n,.gp.k-c,.gp.k-d{padding-left:22px}
+/* My teams: a game on now in the theme's sports colour (a tint and its bar); one still to come quieter, with a
+   faded bar.  Both keep the bar whether or not the guide colours programmes by kind.  Focus wins, as everywhere. */
+.gp.tm-live,.gp.tm-soon{padding-left:22px}
+.gp.tm-live::after,.gp.tm-soon::after{content:'';position:absolute;left:7px;top:14px;bottom:14px;width:5px;border-radius:3px;pointer-events:none;background:var(--k-s)}
+.gp.tm-live:not(.focus){background:linear-gradient(var(--k-s-tint,rgba(61,220,151,.22)),var(--k-s-tint,rgba(61,220,151,.22))),var(--raised)}
+.gp.tm-soon:not(.focus){background:var(--panel)}
+.gp.tm-soon:not(.focus) .gt{color:var(--muted)}
+.gp.tm-soon::after{opacity:.4}
+.gp.tm-live.focus::after,.gp.tm-soon.focus::after{background:var(--on-accent);opacity:.7}
+/* On the selected programme, an edge in the accent's text colour, so a colour close to the accent (News on Gruvbox,
+   Sports on Everforest) still shows. */
+.gp.focus.k-m::after,.gp.focus.k-s::after,.gp.focus.k-n::after,.gp.focus.k-c::after,.gp.focus.k-d::after{box-shadow:0 0 0 2px var(--on-accent)}
+.glegend{position:absolute;right:56px;top:300px;z-index:2;font-size:19px;color:var(--muted);white-space:nowrap}
+.glegend.beside{right:264px}
+.glegend em{font-style:normal;margin-left:20px}
+.glegend em::before{content:'';display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:7px;vertical-align:0}
+.glegend .k-m::before{background:var(--k-m)}.glegend .k-s::before{background:var(--k-s)}.glegend .k-n::before{background:var(--k-n)}.glegend .k-c::before{background:var(--k-c)}.glegend .k-d::before{background:var(--k-d)}
+/* A programme running on past the window's edge: that side square, its text fading out (no "…"). */
+.gp.cl{border-top-left-radius:0;border-bottom-left-radius:0}
+.gp.cr{border-top-right-radius:0;border-bottom-right-radius:0}
+.gp.cr .gt,.gp.cr .gs{text-overflow:initial;-webkit-mask-image:linear-gradient(to left,transparent,#000 64px);mask-image:linear-gradient(to left,transparent,#000 64px)}
+.gp.cr .gt.mq{-webkit-mask-image:none;mask-image:none}
+/* The row you're on: its programmes a shade lighter, so your place is easy to follow across the guide. */
+.grow.sel .gp:not(.focus){box-shadow:inset 0 0 0 999px rgba(255,255,255,.045)}
+/* Over (Dim past programmes): an outline instead of a filled cell, its text and colour quieter. */
+body.dimpast .gp.past:not(.focus){background:transparent;box-shadow:inset 0 0 0 2px var(--line)}
+body.dimpast .grow.sel .gp.past:not(.focus){box-shadow:inset 0 0 0 2px var(--line),inset 0 0 0 999px rgba(255,255,255,.045)}
+body.dimpast .gp.past:not(.focus) .gs{color:var(--dim)}
+body.dimpast .gp.past:not(.focus)::after{opacity:.45}
+body.dimpast .gp.past.focus{color:var(--on-accent)}
+/* Badges in the details above the guide: a new episode, a reminder, the kind, the episode. */
+.gd-badge.new{background:#3b2a12;color:#ffc56b}
+.gd-badge.rem{background:var(--raised);color:var(--accent-text)}
+.gd-badge.kind{background:var(--raised);color:var(--muted)}
+.gd-badge.kind.k-s{color:var(--k-s)}.gd-badge.kind.k-n{color:var(--k-n)}.gd-badge.kind.k-c{color:var(--k-c)}.gd-badge.kind.k-d{color:var(--k-d)}
+.gd-ep{display:inline-block;margin-right:14px;color:var(--text);font-weight:600}
+.gp .gt,.gp .gs{position:relative}
+.gp .gcu{color:inherit}
+/* Catch-up: just the mark in green, the title in the normal colour (as TiviMate has it), so the past half of
+   the guide isn't a wall of green. */
+.gp .gt.gcu::before{content:'↺ ';color:#7fe0ae}
+.gp.focus .gt.gcu::before{color:inherit}
+/* groups panel, over the channel column */
+.guide-groups{position:absolute;top:0;bottom:0;left:0;width:470px;background:var(--ink);z-index:3;display:none;flex-direction:column;padding-right:20px;border-right:1px solid var(--line)}
+#viewGuide.groups-open .guide-groups{display:flex}
+/* With the groups open, the panel reads as a layer on top: its own raised colour, an accent edge and
+   a shadow, and the programmes behind it dimmed. */
+#viewGuide.groups-open .guide-groups{background:var(--panel);border-right:3px solid var(--accent);box-shadow:18px 0 36px rgba(0,0,0,.55)}
+#viewGuide.groups-open #guideBody,#viewGuide.groups-open #guideTimes{opacity:.4;transition:opacity .15s}
+body:not(.nav-hidden) #viewGuide .guide-groups{left:96px}
+.guide-groups .vlist{flex:1;position:relative}
+/* The group column: a raised card with compact rounded rows, a small icon on TiviBro's own groups and
+   each group's channel count in a pill.  The list fades out at the bottom when there are more. */
+#viewGuide.groups-open .guide-groups{background:linear-gradient(180deg,rgba(255,255,255,.035),rgba(255,255,255,0) 160px),var(--panel);border-right:2px solid var(--accent);border-radius:0 22px 22px 0;padding:0 10px 10px 8px}
+.guide-groups .col-title{height:auto;padding:16px 16px 12px;font-size:19px;letter-spacing:.08em;text-transform:uppercase;color:var(--muted)}
+.guide-groups::after{content:'';position:absolute;left:0;right:12px;bottom:0;height:56px;background:linear-gradient(transparent,var(--panel));border-radius:0 0 22px 0;pointer-events:none}
+#guideGroupList .row{left:4px;right:4px;border-radius:14px;padding:0 14px 0 16px;font-size:25px}
+#guideGroupList .row .gic{flex:none;width:36px;height:36px;margin-right:2px;border-radius:10px;background:rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;color:var(--accent-text);font-style:normal}
+#guideGroupList .row .gic svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
+#guideGroupList .row .tag{min-width:46px;padding:3px 12px;border-radius:20px;background:rgba(255,255,255,.07);text-align:center;font-size:18px;font-variant-numeric:tabular-nums;color:var(--muted)}
+#guideGroupList.active .row.sel{box-shadow:0 8px 22px rgba(0,0,0,.4)}
+#guideGroupList.active .row.sel .gic{background:rgba(0,0,0,.14);color:var(--on-accent)}
+#guideGroupList.active .row.sel .tag{background:rgba(0,0,0,.16);color:var(--on-accent)}
+#guideGroupList .row.ghead{font-size:17px;letter-spacing:.08em;color:var(--accent-text);border-bottom:1px solid rgba(255,255,255,.08);border-radius:0;padding-bottom:8px}
+.guide-group{color:var(--muted)}
+
+/* ---------- quick panel (OK in fullscreen) ---------- */
+.qpanel{position:absolute;left:0;right:0;bottom:0;z-index:7;padding:40px 80px 48px;background:linear-gradient(transparent,rgba(7,9,18,.94) 22%)}
+.qp-head{display:flex;align-items:baseline;gap:22px}
+.qp-head .n{font-size:40px;font-weight:700}
+.qp-head .t{font-size:26px;color:var(--muted)}
+.qp-bar{height:6px;width:auto;align-self:stretch;background:rgba(255,255,255,.18);border-radius:3px;margin:14px 0 26px;overflow:hidden}
+.qp-bar i{display:block;height:100%;background:var(--accent)}
+.qp-bar.tl{position:relative;overflow:visible;height:8px}
+.qp-bar.tl .k{position:absolute;top:0;bottom:0;background:var(--accent2);border-radius:4px}
+.qp-bar.tl .r{position:absolute;bottom:-7px;height:4px;background:var(--air);border-radius:2px}
+.qp-bar.tl .d{position:absolute;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#fff;box-shadow:0 0 0 3px rgba(0,0,0,.35)}
+.qp-row-title{font-size:22px;color:var(--muted);margin:0 0 12px}
+.qp-actions{display:flex;gap:14px;flex-wrap:nowrap;margin-bottom:28px}
+.qp-act{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-width:150px;height:96px;padding:0 18px;border-radius:14px;background:var(--panel);font-size:21px;text-align:center}
+/* One line for the name: a longer one (French, Russian) makes the button wider, not two lines that pushed the
+   value ("30s", "until 8:30pm") out of the button. */
+.qp-act{flex:none}.qp-act>span:nth-child(2){white-space:nowrap}
+.qp-act .v{font-size:18px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:260px}
+.qp-act.focus{background:var(--accent);color:var(--on-accent)}
+.qp-act.focus .v{color:var(--on-accent-dim)}
+.qp-recent{display:flex;gap:14px}
+.qp-ch{width:236px;height:132px;border-radius:14px;background:var(--panel);padding:14px 16px;display:flex;flex-direction:column;gap:6px;overflow:hidden}
+.qp-ch img{height:44px;width:auto;max-width:150px;object-fit:contain;align-self:flex-start}
+.qp-ch .nm{font-size:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qp-ch .pg{font-size:18px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.qp-ch.focus{background:var(--accent);color:var(--on-accent)}
+.qp-ch.focus .pg{color:var(--on-accent-dim)}
+/* The channel playing: a ▶ before its name, in the theme's colour.  Not an outline, which read as the selection. */
+.qp-ch.on .nm::before{content:"\25B6  ";color:var(--accent-text);font-size:.8em}
+.qp-ch.on.focus .nm::before{color:var(--on-accent)}
+/* guide header: current group above the channel column */
+.guide-head{height:50px}
+.guide-group{width:470px;flex:none;display:block;padding:0 0 0 20px;margin:0;border-radius:0;line-height:50px;font-size:24px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:none}
+.gch{width:470px}
+.guide-groups .row .tag{color:var(--muted)}
+.guide-groups .row.hid .name{color:var(--dim)}
+body.nav-hidden .hints{padding-left:56px}
+.qp-act .i{display:flex;height:32px;align-items:center}
+.qico{width:30px;height:30px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.qico .fill{fill:currentColor}
+.qtag{flex:none;font-size:15px;font-weight:700;letter-spacing:.04em;line-height:1;padding:4px 7px;border:1.5px solid rgba(255,255,255,.28);border-radius:6px;color:var(--muted)}
+.row.sel .qtag,.grow.sel .qtag{border-color:currentColor;color:inherit;opacity:.75}
+.gch{gap:12px}
+.gch .n{flex:1;min-width:0}
+.gchips{flex:none;display:flex;flex-direction:column;align-items:flex-end;gap:5px}
+.gchips .cu{margin-left:0;font-size:16px;line-height:1.3}
+.gchips .qtag{font-size:13px;padding:2px 5px}
+/* A channel whose last tries failed while others play (issue #37): a quiet amber tag, not an alarm. */
+.deadtag{flex:none;font-size:16px;line-height:1;padding:4px 9px;border-radius:12px;color:var(--warn);border:1.5px solid rgba(242,179,61,.55);white-space:nowrap}
+.vlist.active .row.sel .deadtag{color:inherit;border-color:currentColor;opacity:.8}
+.gchips .deadtag{font-size:14px;padding:2px 7px}
+.grow.vis .deadtag,.row.vis .deadtag{display:none!important}
+.qp-actions{overflow:hidden;padding:2px}
+/* layout fixes for the side menu */
+.channels{width:700px}
+.preview-slot{width:100%;height:324px}
+body:not(.nav-hidden) #viewGuide .guide-groups{left:0;width:470px;padding-left:48px;box-shadow:14px 0 28px rgba(0,0,0,.45)}
+.guide-groups .row .name{display:block;white-space:nowrap;overflow:hidden}
+.guide-groups .row .name i{font-style:normal;display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.guide-groups .row .name i.mq{display:inline-block;overflow:visible;text-overflow:initial}
+#viewGuide.groups-open .guide-group{visibility:hidden}
+body.nav-open .hints{padding-left:460px}
+
+/* ---------- settings added from the TiviMate review ---------- */
+/* clock: top right on every screen except fullscreen */
+#clock.clock{position:absolute;top:22px;right:56px;z-index:4;margin:0;padding:0;font-size:26px;color:var(--muted);font-variant-numeric:tabular-nums}
+body.full #clock{display:none}
+.guide-detail{padding-right:170px}
+/* the title is level with the clock: it stops short of it (a long one is cut with … instead of running under it) */
+.guide-detail>b:first-child{margin-right:100px}
+/* background themes */
+body.theme-black{--ink:#000;--panel:#101418;--raised:#1b2229;--line:#262e37}
+body.theme-black .sidenav,body.theme-black.nav-open .sidenav{background:#000}
+body.theme-slate{--ink:#1e2833;--panel:#263342;--raised:#2f4054;--line:#3a4c62}
+body.theme-classic{--ink:#121a24;--panel:#18222e;--raised:#213042;--line:#2c3b4e;--text:#e8ecf1;--muted:#8c9aad;--dim:#5d6b7d}
+body.theme-classic .sidenav,body.theme-classic.nav-open .sidenav{background:#0f161e}
+body.theme-slate .sidenav,body.theme-slate.nav-open .sidenav{background:#18212b}
+body.theme-ocean{--ink:#08202d;--panel:#0f2a3a;--raised:#16384c;--line:#21495f;--muted:#8fb0c2;--dim:#5d7c8e}
+body.theme-ocean .sidenav,body.theme-ocean.nav-open .sidenav{background:#061923}
+body.theme-forest{--ink:#0d1c14;--panel:#14271d;--raised:#1c3528;--line:#284634;--muted:#94b3a0;--dim:#5f7b69}
+body.theme-forest .sidenav,body.theme-forest.nav-open .sidenav{background:#09150f}
+body.theme-plum{--ink:#1c1021;--panel:#2a1830;--raised:#382141;--line:#492c54;--muted:#b39bbf;--dim:#7d6888}
+body.theme-plum .sidenav,body.theme-plum.nav-open .sidenav{background:#150b19}
+body.theme-mocha{--ink:#1d1611;--panel:#2b2019;--raised:#3a2c22;--line:#4a392d;--text:#f1e9e1;--muted:#b9a797;--dim:#837262}
+body.theme-mocha .sidenav,body.theme-mocha.nav-open .sidenav{background:#16100c}
+/* High contrast: pure black, brighter secondary text and lines, and the focus ring always on */
+body.theme-contrast{--ink:#000;--panel:#0a0a0a;--raised:#1f1f1f;--line:#5a5a5a;--text:#fff;--muted:#d0d0d0;--dim:#a8a8a8}
+body.theme-contrast .sidenav,body.theme-contrast.nav-open .sidenav{background:#000}
+/* Full themes (Settings > Look > Theme): the colours come from views.js PALETTES; the open menu uses --side. */
+body.pal .sidenav,body.pal.nav-open .sidenav{background:var(--side)}
+/* Focus ring: a white outline on top of the accent fill, for distance viewing and pale accents */
+body.focus-ring .vlist.active .row.sel,body.focus-ring .gp.focus,body.focus-ring .guide-group.focus,body.focus-ring .btn.focus,body.focus-ring .mi.focus,
+body.focus-ring .tab.focus,body.focus-ring .qp-act.focus,body.focus-ring .qp-ch.focus,body.focus-ring .set-nav.active div.on,body.focus-ring .opt.focus{outline:4px solid #fff;outline-offset:-4px}
+.vod-media{display:inline-block;margin:6px 0 10px;padding:6px 14px;border-radius:8px;background:var(--raised);color:var(--text);font-size:22px;font-weight:600;letter-spacing:.02em}
+.vod-meta.warn{color:var(--warn)}
+html,body{background:var(--ink)}
+/* text size */
+body.ts-s .gp .gt,body.ts-s .row .name{font-size:21px}
+body.ts-s .gp .gs,body.ts-s .row .sub{font-size:16px}
+body.ts-s .gch .n{font-size:22px}
+body.ts-l .gp .gt,body.ts-l .row .name{font-size:28px}
+body.ts-l .gp .gs,body.ts-l .row .sub{font-size:21px}
+body.ts-l .gch .n{font-size:30px}
+body.ts-l .guide-detail p.gd-desc{font-size:27px}
+/* The button hints along the bottom, a size larger with Large text (discussion #102: hard to read from the couch). */
+body.ts-l .hints{font-size:26px;gap:40px}
+body.ts-l .hints b{width:22px;height:22px}
+body.ts-l .hints.tight{font-size:23px;gap:26px}
+/* transparency of panels over video */
+body.ov-l .osd,body.ov-l .qpanel{background:linear-gradient(transparent,rgba(7,9,18,.99) 22%)}
+body.ov-h .osd,body.ov-h .qpanel{background:linear-gradient(transparent,rgba(7,9,18,.72) 30%)}
+body.ov-l .overlay{background:rgba(7,9,18,.98)}
+body.ov-h .overlay{background:rgba(7,9,18,.72)}
+/* what's on now in the guide */
+body.now-color .gp.now:not(.focus)::before{content:'';position:absolute;left:0;top:0;right:0;bottom:0;background:var(--accent);opacity:.2;pointer-events:none}
+body.now-off .gp .gfill::after{display:none}
+/* guide channel names */
+body.noguidenames .gch .n{display:none}
+body.twolinenames .gch .n{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.15}
+/* black screen while switching channels */
+.stage.blank video{opacity:0}
+body.now-color .gp.now.focus{background:var(--accent);color:var(--on-accent)}
+body.noguidenames .gch,body.noguidenames .guide-group{width:260px}
+.opt.big .ov{color:var(--accent-text);font-size:34px;font-weight:600;max-width:none}
+.opt.big .ol{color:var(--text)}
+
+/* guide download progress chip (Epg) */
+.epgprog{position:absolute;right:40px;bottom:36px;z-index:39;background:rgba(20,26,46,.95);border:2px solid var(--line);border-radius:14px;padding:12px 20px 16px;font-size:20px;min-width:300px;overflow:hidden}
+.epgprog b{color:var(--accent-text);margin-right:8px}
+.epgprog i{position:absolute;left:0;bottom:0;height:5px;background:var(--accent2);transition:width .4s}
+.epgprog i.indet{width:30%!important;animation:epgind 1.4s ease-in-out infinite}
+.epgprog.ok b,.epgprog.ok{color:var(--ok)} .epgprog.bad{color:#ff9a9d}
+/* Never over a video watched full screen (a channel, a movie, a Plex title): it comes back when you leave it, if the guide is still loading. */
+body.full .epgprog{display:none}
+@keyframes epgind{0%{left:-30%}100%{left:100%}}
+
+/* setup from a computer */
+.remote-box{margin:10px 0 28px;padding:28px 36px;background:var(--panel);border-radius:18px;max-width:1100px}
+.remote-l{color:var(--muted);font-size:24px;margin-top:10px}
+.remote-v{font-size:56px;font-weight:700;color:var(--accent-text);letter-spacing:2px;font-variant-numeric:tabular-nums}
+.remote-s{margin-top:18px;color:var(--muted);font-size:24px}
+
+.setupbrand{display:block;height:72px;margin:0 0 26px -6px}
+
+/* first-run set-up tour (tour.js) */
+.setup.tourmode{padding:0}
+.tour{position:absolute;top:0;right:0;bottom:0;left:0;display:flex}
+.tour-rail{flex:none;width:400px;padding:64px 0 0 64px;background:var(--panel);border-right:2px solid var(--line)}
+.tour-brand{display:block;height:54px;margin:0 0 54px -4px}
+.tour-step{position:relative;padding:12px 0 12px 44px;color:var(--dim);font-size:26px}
+.tour-step::before{content:"";position:absolute;left:4px;top:22px;width:16px;height:16px;border-radius:50%;border:3px solid var(--line)}
+.tour-step.done{color:var(--muted)}
+.tour-step.done::before{background:var(--accent);border-color:var(--accent)}
+.tour-step.on{color:var(--text);font-weight:600}
+.tour-step.on::before{border-color:var(--accent);box-shadow:0 0 0 6px rgba(91,140,255,.25)}
+.tour-main{flex:1;min-width:0;display:flex;flex-direction:column;padding:56px 110px 40px 90px}
+.tour-top{display:flex;align-items:center;justify-content:space-between;min-height:44px}
+.tour-kicker{color:var(--accent-text);font-weight:700;font-size:22px;letter-spacing:2px;text-transform:uppercase}
+.tour-chip{padding:8px 22px;border-radius:30px;background:var(--raised);color:var(--text);font-size:24px}
+.tour-main h1{font-size:60px;margin:10px 0 8px}
+.tour-main p.lead{color:var(--muted);margin:0 0 18px;max-width:1250px}
+.tour-view{flex:1;min-height:0;overflow:hidden;position:relative;margin:10px 0 0 -24px}
+.tour-scroll{transition:transform .12s}
+.tour-view::before,.tour-view::after{content:"";position:absolute;left:0;right:0;height:56px;z-index:1;pointer-events:none;opacity:0;transition:opacity .15s}
+.tour-view::before{top:0;background:linear-gradient(var(--ink),rgba(0,0,0,0))}
+.tour-view::after{bottom:0;background:linear-gradient(rgba(0,0,0,0),var(--ink))}
+.tour-view.more-above::before,.tour-view.more-below::after{opacity:1}
+.tour-view .opt{max-width:1340px}
+.tour-view .opt.dim{opacity:1;min-height:64px}
+.tour-view .opt.dim .ol{color:var(--muted)}
+.tour-view .opt.dim .ov{color:var(--muted)}
+.tour-view .opt.note{min-height:0;padding-top:2px;padding-bottom:12px}
+.tour-view .opt.note .ol{font-size:20px;line-height:1.4;color:var(--muted);padding-left:34px;position:relative}
+.tour-view .opt.note .ol::before{content:"i";position:absolute;left:0;top:2px;width:22px;height:22px;border-radius:50%;border:2px solid var(--accent-text);color:var(--accent-text);font:700 14px/18px Inter,sans-serif;text-align:center}
+.tour-view .opt .ov .sw{margin-right:12px}
+.tour-foot{flex:none;display:flex;gap:4px;padding-top:12px;margin-left:-24px}
+.tour-foot .btn{margin:12px 18px 0 0}
+.tour-foot .btn.primary:not(.focus){box-shadow:inset 0 0 0 3px var(--accent)}
+.tour-stats{display:flex;flex-wrap:wrap;gap:18px;margin:8px 24px 26px}
+.tour-stat{min-width:200px;padding:22px 28px;border-radius:18px;background:var(--panel);border:2px solid var(--line)}
+.tour-stat b{display:block;font-size:54px;line-height:1.1;color:var(--accent-text);font-variant-numeric:tabular-nums}
+.tour-stat span{color:var(--muted);font-size:24px}
+.tour-prev{margin:4px 24px 12px;max-width:1300px}
+.tour-logos{margin:14px 24px}
+.tour-note{color:var(--muted);font-size:24px;margin-bottom:16px}
+.tour-note.err{color:var(--air)}
+.tour-logo-row{display:flex;flex-wrap:wrap;gap:18px}
+.tour-logo{width:190px;height:150px;border-radius:14px;background:var(--panel);border:2px solid var(--line);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:12px}
+.tour-logo img{max-width:150px;max-height:80px;object-fit:contain}
+.tour-logo span{font-size:18px;color:var(--muted);max-width:170px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tour-remote{padding:110px 0 0 200px}
+.tour-remote h1{font-size:56px;margin-bottom:12px}
+.tour-remote p.lead{color:var(--muted);max-width:1300px;margin-bottom:30px}
+.tour-remote-box{display:flex;gap:56px;align-items:center;padding:36px 44px;background:var(--panel);border-radius:22px;max-width:1350px}
+.tour-qr{flex:none;width:400px;height:400px;background:#fff;border-radius:16px;padding:14px}
+.tour-qr svg{width:100%;height:100%;display:block}
+.tour-remote .tour-foot{margin-left:0}
+.tour-tips{margin:6px 24px 20px;font-size:0}
+.tour-tip{display:inline-block;vertical-align:top;width:calc(50% - 8px);min-height:104px;box-sizing:border-box;margin:0 16px 14px 0;padding:14px 22px;border-radius:14px;background:var(--panel);border:2px solid var(--line)}
+.tour-tip:nth-child(2n){margin-right:0}
+.tour-tip b{display:block;font-size:24px;margin-bottom:2px}
+.tour-tip span{color:var(--muted);font-size:20px}
+
+/* first screen: the QR code for a phone, beside the form */
+.setup.withjoin .field{width:1000px}
+.setup.withjoin p.lead{max-width:1000px}
+.setup .join{position:absolute;top:120px;right:110px;width:470px;padding:30px 34px;background:var(--panel);border-radius:22px;border:2px solid var(--line)}
+.join-h{font-size:34px;font-weight:700;margin-bottom:6px}
+.join-p{color:var(--muted);font-size:22px;margin-bottom:20px}
+.join-qr{width:300px;height:300px;background:#fff;border-radius:14px;padding:10px;box-sizing:border-box}
+.join-qr svg{width:100%;height:100%;display:block}
+.join .remote-l{font-size:20px;margin-top:14px}
+.join .remote-v{font-size:32px;letter-spacing:1px}
+.join .remote-s{font-size:20px;margin-top:12px}
+.remote-box.withqr{display:flex;align-items:center;max-width:1350px}
+.remote-box.withqr .join-qr{flex:none;width:340px;height:340px;margin-right:48px}
+
+/* Edit on a phone or computer, from anywhere */
+.modal-box.wide{width:1180px}
+/* UI.posters: Fix match's results as posters */
+.pick-row{display:flex;gap:22px;padding:14px 12px 6px}
+.pick-card{flex:none;width:196px;opacity:.75}
+.pick-card.sel{opacity:1}
+.pick-art{position:relative;width:196px;height:294px;border-radius:12px;overflow:hidden;background:var(--raised);border:4px solid transparent;display:flex;align-items:center;justify-content:center}
+.pick-card.sel .pick-art{border-color:var(--text);transform:scale(1.04)}
+.pick-art img{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover}
+.pick-none{font-size:22px;font-weight:600;color:var(--muted);text-align:center;padding:10px}
+.pick-name{font-size:21px;margin-top:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick-sub{font-size:18px;color:var(--dim)}
+.pick-info{padding:14px 12px 0;font-size:21px;color:var(--muted)}
+.pick-info b{display:block;color:var(--text);font-size:24px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pick-info p{margin:6px 0 0;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.pick-info small{display:block;margin-top:6px;color:var(--dim);font-size:18px}
+.edit-join-lead{font-size:24px;color:var(--muted);margin:0 0 26px;line-height:1.4}
+.edit-join{display:flex;align-items:center}
+.edit-join .join-qr{flex:none;margin-right:48px}
+.rep-box{display:flex;align-items:flex-start}
+.rep-txt{flex:1;min-width:0}
+.rep-state{font-size:30px;font-weight:600;color:var(--accent);margin-bottom:6px}
+.rep-title{font-size:24px;color:var(--muted);margin-bottom:22px}
+.rep-reply{font-size:24px;line-height:1.45;white-space:pre-line;max-height:430px;overflow:hidden;margin-top:6px}
+/* A long reply scrolls (Up and Down), with fades where there's more. */
+.pscroll{position:relative;overflow:hidden}
+.pscroll.more-down{-webkit-mask-image:linear-gradient(to top,transparent,#000 56px);mask-image:linear-gradient(to top,transparent,#000 56px)}
+.pscroll.more-up{-webkit-mask-image:linear-gradient(to bottom,transparent,#000 56px);mask-image:linear-gradient(to bottom,transparent,#000 56px)}
+.pscroll.more-up.more-down{-webkit-mask-image:linear-gradient(to bottom,transparent,#000 56px,#000 calc(100% - 56px),transparent);mask-image:linear-gradient(to bottom,transparent,#000 56px,#000 calc(100% - 56px),transparent)}
+.rep-again{font-size:19px;color:var(--dim);margin-top:14px}
+.rep-qr{flex:none;width:220px;margin-left:40px;text-align:center}
+.rep-qr svg{width:220px;height:220px;display:block;background:#fff;border-radius:12px;padding:8px;box-sizing:border-box}
+.rep-qr .remote-s{margin-top:10px}
+.edit-join .remote-l{font-size:22px;margin-top:12px}
+.edit-join .remote-v{font-size:40px;letter-spacing:1px}
+.edit-join .remote-s{font-size:22px;margin-top:14px}
+/* Pair a phone (Settings, Phone app) */
+.pair{display:flex;align-items:center}
+.pair .pair-qr{flex:none;width:340px;height:340px;margin-right:56px;transition:opacity .3s}
+.pair.ok .pair-qr{opacity:.25}
+.pair-steps{margin:0 0 6px;padding-left:34px;font-size:26px;line-height:1.55;color:var(--text)}
+.pair-steps li::marker{color:var(--accent-text);font-weight:700}
+.pair .remote-l{font-size:22px;margin-top:18px}
+.pair-code{font-size:58px;font-weight:700;letter-spacing:4px;color:var(--accent-text);font-variant-numeric:tabular-nums;white-space:nowrap}
+.pair-left{font-size:22px;color:var(--muted);margin-top:4px;font-variant-numeric:tabular-nums}
+.pair-stat{font-size:24px;color:var(--muted);margin-top:22px}
+.pair-stat.ok{color:var(--accent-text);font-weight:700}
+.pair-stat.err{color:#e57373}
+.mbtns{margin-top:10px}
+/* A panel's text gives way to its buttons, so they always show whole (discussion #36). */
+.modal-box.panel .modal-body{display:flex;flex-direction:column}
+.modal-box.panel .modal-body > *{flex:0 1 auto;min-height:0;overflow:hidden}
+.modal-box.panel .modal-body > .mbtns{flex:none;overflow:visible}
+.mbtns .btn{margin:24px 18px 0 0}
+/* Up next (upnext.js), full screen: the next one's picture behind a shade, the show's logo (or its title) and the
+   episode on the left, the buttons along the bottom.  The box and its body are left unpositioned (and the box's
+   rise is off), so the picture and the words place themselves on the whole screen. */
+.modal.upnext{display:block;background:#05070f;animation:unIn .25s ease-out}
+@keyframes unIn{from{opacity:0}to{opacity:1}}
+.modal.upnext .modal-box,.modal.upnext .modal-box.enter{position:static;width:auto;max-height:none;padding:0;background:none;box-shadow:none;border-radius:0;animation:none}
+.modal.upnext .modal-body,.modal-box.panel .modal-body > .un-screen{position:static;overflow:visible}
+/* Never a menu's fades (a mask over the body would hide the whole screen). */
+.modal.upnext .modal-body{-webkit-mask-image:none;mask-image:none}
+.modal.upnext .modal-sub{display:none}
+.modal.upnext .modal-title{position:absolute;left:108px;top:84px;z-index:2;padding:0;font-size:22px;font-weight:800;letter-spacing:.16em;text-transform:uppercase;color:var(--accent-text)}
+/* The curtain (upnext.js): Up next's dark colour over the pages while the next one is looked up or starting. */
+.un-hold{position:absolute;top:0;right:0;bottom:0;left:0;z-index:29;background:#05070f}
+body.full .un-hold{display:none}
+.un-bg{position:absolute;top:0;right:0;bottom:0;left:0;background:radial-gradient(1300px 900px at 78% 32%,#2a3a66 0%,#141c36 45%,#05070f 82%)}
+.un-bgimg{position:absolute;top:0;right:0;bottom:0;left:0;width:100%;height:100%;object-fit:cover}
+/* The shade keeps the words readable over a bright picture: dark under them (to about 55% across), clear on the right. */
+.un-shade{position:absolute;top:0;right:0;bottom:0;left:0;background:linear-gradient(90deg,rgba(5,7,15,.95) 0%,rgba(5,7,15,.88) 45%,rgba(5,7,15,.45) 66%,rgba(5,7,15,.08) 85%),linear-gradient(0deg,rgba(5,7,15,.96) 0%,rgba(5,7,15,.6) 30%,rgba(5,7,15,0) 55%)}
+.un-words{position:absolute;left:108px;top:200px;width:930px;z-index:2;display:flex;flex-direction:column;gap:22px}
+.un-name{min-height:60px}
+.un-logo{display:block;max-width:840px;max-height:240px;object-fit:contain;object-position:left center;filter:drop-shadow(0 6px 30px rgba(0,0,0,.5))}
+/* Clamped titles: lines tall enough for g, j, p and y (the clamp cuts at the last line's box), the extra height taken
+   back in the margins so the layout stays where it was. */
+.un-showtitle{font-size:86px;line-height:1.16;margin:-.07em 0;font-weight:800;letter-spacing:-1px;color:#fff;text-shadow:0 6px 34px rgba(0,0,0,.5);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.un-facts{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;font-size:26px;font-weight:600;color:#d3d9ea;text-shadow:0 2px 12px rgba(0,0,0,.85)}
+.un-chip{padding:4px 12px;border-radius:8px;background:rgba(5,7,15,.55);border:1px solid rgba(255,255,255,.28);color:#fff}
+.un-dot{color:#8f99b8}
+.un-title{font-size:56px;line-height:1.18;margin:-.05em 0;font-weight:800;color:#fff;text-shadow:0 4px 24px rgba(0,0,0,.8);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.un-desc{font-size:28px;line-height:1.5;color:#d3d9ea;text-shadow:0 2px 12px rgba(0,0,0,.85);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.modal.upnext .mbtns{position:absolute;left:108px;bottom:84px;z-index:2;display:flex;align-items:center}
+.modal.upnext .mbtns .btn{display:flex;align-items:center;height:96px;margin:0 24px 0 0;padding:0 46px;box-sizing:border-box;border-radius:999px;font-size:30px;font-weight:600;background:rgba(255,255,255,.07);border:3px solid rgba(255,255,255,.25);color:#f2f4fa}
+.modal.upnext .mbtns .btn.focus{background:#f2f4fa;border-color:#f2f4fa;color:#05070f;font-weight:700}
+.modal.upnext .mbtns .btn.un-has-ring{padding-left:14px}
+.un-ring{flex:none;width:72px;height:72px;margin-right:20px;transform:rotate(-90deg)}
+.un-ring circle{fill:none;stroke-width:4}
+.un-track{stroke:rgba(127,140,180,.35)}
+.un-left{stroke:var(--accent);stroke-linecap:round;transition:stroke-dashoffset 1s linear}
+.un-tri{fill:currentColor;transform:rotate(90deg);transform-origin:24px 24px}
+
+/* Embedded MKV cues render in the DOM: old webOS errors on source-less tracks. */
+.mkv-captions,.subs-captions{position:absolute;left:6%;right:6%;bottom:7%;text-align:center;color:#fff;font:42px sans-serif;white-space:pre-line;text-shadow:2px 2px 3px #000,-2px -2px 3px #000;z-index:10;pointer-events:none}
+/* Blu-ray picture subtitles (pgs.js): the subtitle's own frame stretched over the video box and fitted as the picture is. */
+.pgs-captions{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:contain;z-index:10;pointer-events:none;opacity:var(--sub-op,1)}
+/* Subtitle look (Settings > Playback > Subtitle colour, size and background): lines are one span each, so a box
+   hugs each line.  The TV's own drawing (::cue) follows too, except where TiviBro draws instead (below). */
+/* Subtitle position, brightness and weight (Settings > Playback, Size and style in the player): views.js applyLook */
+/* Above the player's panel while it shows (views.js liftSubtitles sets --sub-osd to its height). */
+.mkv-captions,.subs-captions{bottom:calc(var(--sub-bottom,7%) + var(--sub-osd,0px));opacity:var(--sub-op,1);font-weight:var(--sub-weight,400);transition:bottom .25s ease}
+.pgs-captions{-webkit-transform:translateY(calc(0px - var(--sub-osd,0px)));transform:translateY(calc(0px - var(--sub-osd,0px)));transition:transform .25s ease}
+/* Lines the subtitle file puts at the top ({\an8}, line:0; subplace.js). */
+.mkv-captions.sub-top,.subs-captions.sub-top{top:6%;bottom:auto}
+.mkv-captions span,.subs-captions span{padding:0 .2em;-webkit-box-decoration-break:clone;box-decoration-break:clone}
+.sub-yellow .mkv-captions,.sub-yellow .subs-captions{color:#ffe14d}
+.sub-gold .mkv-captions,.sub-gold .subs-captions{color:#f5c542}
+.sub-cyan .mkv-captions,.sub-cyan .subs-captions{color:#7fe7ff}
+.sub-green .mkv-captions,.sub-green .subs-captions{color:#8dff8a}
+.sub-s .mkv-captions,.sub-s .subs-captions{font-size:34px}
+.sub-l .mkv-captions,.sub-l .subs-captions{font-size:52px}
+.sub-xl .mkv-captions,.sub-xl .subs-captions{font-size:64px}
+.sub-box .mkv-captions span,.sub-box .subs-captions span{background:rgba(0,0,0,.6)}
+.sub-solid .mkv-captions span,.sub-solid .subs-captions span{background:#000}
+.sub-box .mkv-captions,.sub-box .subs-captions,.sub-solid .mkv-captions,.sub-solid .subs-captions{text-shadow:none;line-height:1.3}
+.sub-yellow video:not(.subs-drawn):not(.mkv-captions-active)::cue{color:#ffe14d}
+.sub-gold video:not(.subs-drawn):not(.mkv-captions-active)::cue{color:#f5c542}
+.sub-cyan video:not(.subs-drawn):not(.mkv-captions-active)::cue{color:#7fe7ff}
+.sub-green video:not(.subs-drawn):not(.mkv-captions-active)::cue{color:#8dff8a}
+.sub-s video:not(.subs-drawn):not(.mkv-captions-active)::cue{font-size:80%}
+.sub-l video:not(.subs-drawn):not(.mkv-captions-active)::cue{font-size:125%}
+.sub-xl video:not(.subs-drawn):not(.mkv-captions-active)::cue{font-size:150%}
+.sub-box video:not(.subs-drawn):not(.mkv-captions-active)::cue{background:rgba(0,0,0,.6)}
+.sub-solid video:not(.subs-drawn):not(.mkv-captions-active)::cue{background:#000}
+video.mkv-captions-active::cue,video.subs-drawn::cue{color:transparent;background:transparent;text-shadow:none}
+
+/* What the phone or computer is doing, on the QR code screens (issue #8): a big banner along the
+   bottom, readable from across the room on a small TV. */
+.join-banner{position:fixed;left:50%;bottom:44px;transform:translateX(-50%);box-sizing:border-box;width:1500px;max-width:calc(100% - 80px);padding:26px 38px 26px 34px;border-radius:22px;border:3px solid var(--accent);background:#141a2e;color:#fff;font-size:38px;font-weight:600;line-height:1.3;z-index:60;box-shadow:0 14px 48px rgba(0,0,0,.6)}
+.join-banner.hidden{display:none}
+.join-banner.busy::before{content:'';display:inline-block;width:22px;height:22px;margin-right:18px;border-radius:50%;background:var(--accent);animation:joinpulse 1s ease-in-out infinite alternate;vertical-align:middle}
+.join-banner.ok{border-color:#3ddc97;background:#10281f}
+.join-banner.err{border-color:#e57373;background:#2e1416;color:#ffd0d0}
+@keyframes joinpulse{from{opacity:.25}to{opacity:1}}
+
+/* Full link (issue #11): what TiviBro found in the pasted link. */
+.setup .net.linknote:empty{display:none}
+.setup .net.linknote.ok{color:#7fe0ae}
+
+/* My media: bounded poster shelves; Back opens the standard main menu.
+   Only transforms and opacity animate.  Cover elements are replaced when their movie changes. */
+/* ---------- My media (media.js): the focused title large over its backdrop, like Movies on now ---------- */
+#viewMedia.media-home{position:relative;display:block;padding:0;overflow:hidden}
+.media-bd{position:absolute;top:0;right:0;width:1340px;height:600px;background:var(--panel)}
+.media-hero-art{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;opacity:0;transition:opacity .35s ease}
+.media-hero-art.on{opacity:1}
+/* The text side stays dark well past where the words end (white text over a bright backdrop went unreadable) */
+.media-fade{position:absolute;top:0;right:0;bottom:0;left:-580px;background:linear-gradient(90deg,var(--ink) 0,var(--ink) 38%,rgba(0,0,0,.55) 58%,rgba(0,0,0,0) 80%),linear-gradient(0deg,var(--ink) 0,rgba(0,0,0,0) 40%)}
+.media-hero{position:absolute;left:152px;top:48px;width:780px;height:410px;z-index:1;text-shadow:0 2px 12px rgba(0,0,0,.85),0 0 3px rgba(0,0,0,.7)}
+.media-kicker{font-size:22px;letter-spacing:4px;text-transform:uppercase;color:var(--accent2);margin-bottom:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.media-logo{display:block;max-width:600px;max-height:150px;object-fit:contain;object-position:left bottom;margin-bottom:18px}
+.media-title{font-size:62px;line-height:1.16;font-weight:800;margin:-.055em 0 calc(14px - .055em);display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.media-facts{font-size:25px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.media-summary{font-size:24px;line-height:1.38;opacity:.92;margin-top:10px;max-width:740px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.tvdb-credit{font-size:17px;color:var(--text-dim,#8e97b5);margin-top:10px;opacity:.85}
+.media-caption{font-size:23px;color:var(--accent-text);margin-top:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.media-language-note{display:block;font-size:18px;color:var(--dim);margin-top:6px}
+/* top + one row (ROW_H 492) + the next shelf's title (~40px) stays above the hint bar (view ends at 1016), so the next shelf's name shows whole */
+.media-shelves{position:absolute;left:152px;right:0;top:476px;bottom:0;overflow:hidden}
+/* Home, Movies, TV shows, Favorites (media.js SECTIONS): only with both movies and shows */
+.media-tabs{position:absolute;left:152px;top:26px;z-index:3;display:flex;gap:10px}
+.media-tab{font-size:24px;font-weight:600;color:var(--muted);padding:9px 24px;border-radius:30px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.08);white-space:nowrap;cursor:pointer;transition:transform 140ms ease,background 140ms ease,color 140ms ease}
+.media-tab b{font-weight:500;font-size:20px;color:var(--dim);margin-left:8px}
+.media-tab.on{background:rgba(255,255,255,.18);color:var(--text);border-color:rgba(255,255,255,.2)}
+.media-tab .mt-ico{width:24px;height:24px;vertical-align:-5px;margin-right:10px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round}
+.media-tab.on b{color:inherit;opacity:.6}
+.media-tabs.focus .media-tab.on{background:#fff;color:#0b0e14;border-color:#fff;transform:scale(1.05);box-shadow:0 10px 28px rgba(0,0,0,.45)}
+#viewMedia.split .media-hero{top:100px;height:376px}
+#viewMedia.split .media-title{font-size:56px}
+#viewMedia.split .media-shelves{top:476px}
+.media-section-card .media-tile-year{color:var(--accent-text)}
+/* Library's own tiles (All movies, Collections, All shows): not a movie's poster (media.js cover) */
+.media-libart{position:absolute;top:0;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff;text-align:center;background:linear-gradient(160deg,#3a4f8f,#1d2547)}
+.media-libart.lib-shows{background:linear-gradient(160deg,#1f7a6c,#13324a)}
+.media-libart.lib-collections{background:linear-gradient(160deg,#8a4a8f,#2a1d47)}
+.media-libart.lib-categories,.media-libart.lib-categories-shows{background:linear-gradient(160deg,#a8673a,#3b2015)}
+.lib-categories .media-libart-icon i,.lib-categories-shows .media-libart-icon i{width:50px;height:34px;border-radius:6px}
+.media-libart-icon{width:120px;height:110px;display:flex;flex-wrap:wrap;gap:8px;align-content:center;justify-content:center;margin-bottom:22px}
+.media-libart-icon i{display:block;width:32px;height:46px;border-radius:5px;background:rgba(255,255,255,.88)}
+.lib-collections .media-libart-icon{position:relative}
+.lib-collections .media-libart-icon i{position:absolute;width:62px;height:90px;border-radius:7px;left:29px;top:10px;box-shadow:0 2px 6px rgba(0,0,0,.4)}
+.lib-collections .media-libart-icon i:nth-child(1){transform:translateX(-26px) rotate(-10deg);background:rgba(255,255,255,.55)}
+.lib-collections .media-libart-icon i:nth-child(2){transform:translateX(26px) rotate(10deg);background:rgba(255,255,255,.7)}
+.lib-collections .media-libart-icon i:nth-child(3){background:#fff}
+.media-libart-name{font-size:34px;font-weight:800;letter-spacing:2px;text-transform:uppercase;line-height:1.1;padding:0 12px}
+.media-libart-sub{font-size:21px;opacity:.85;margin-top:10px}
+/* Fetching details: N movies and N shows to go (media.js setBusy) */
+.activity{position:fixed;right:40px;bottom:36px;z-index:39;background:rgba(20,26,46,.95);border:2px solid var(--line);border-radius:14px;padding:12px 20px 16px;font-size:20px;color:var(--text);min-width:300px;max-width:760px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+.activity.above{bottom:112px}
+.activity b{color:var(--accent-text);margin-right:8px}
+.activity small{color:var(--muted);font-size:17px}
+.activity i{position:absolute;left:0;bottom:0;height:5px;width:30%;background:var(--accent2);animation:epgind 1.4s ease-in-out infinite}
+body.full .activity,body.mgr-open .activity{display:none}
+#viewMedia .media-busy{display:none}
+/* My media's home as the Plex tab's: the tabs as words (no counts: Plex's have none), and Continue watching as wide
+   cards with the backdrop (media.js wideShelf). */
+#viewMedia .media-tabs{gap:38px;align-items:center}
+#viewMedia .media-tab b{display:none}
+.media-tile.wide{width:380px}
+.media-tile.wide .media-art{width:380px;height:214px}
+.media-tile.wide .media-favorite{top:168px}
+.media-tile.wide .media-monogram{line-height:214px}
+.media-busy{position:absolute;right:56px;top:66px;z-index:3;font-size:20px;color:var(--text);padding:6px 16px 6px 36px;border-radius:999px;background:rgba(0,0,0,.55);white-space:nowrap}
+.media-busy::before{content:'';position:absolute;left:14px;top:50%;width:10px;height:10px;margin-top:-5px;border-radius:50%;background:var(--ok);animation:tb-pulse 1.4s ease-in-out infinite}
+@keyframes tb-pulse{0%,100%{opacity:1}50%{opacity:.25}}
+/* The Plex tab (plexview.js): My media's look, with Plex's navigation as words as Plex's TV app has it: the tabs (the
+   open one bold, underlined in the accent), and under them a library's views, smaller, where ▼ from the tabs goes.
+   With the focus up there, the focused word is a white pill. */
+#viewPlex .plex-nav,#viewJellyfin .plex-nav{position:absolute;left:152px;top:22px;z-index:3;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+#viewPlex .plex-nav .media-tabs,#viewJellyfin .plex-nav .media-tabs{position:static;gap:38px;align-items:center}
+#viewPlex .plex-nav .plex-subs,#viewJellyfin .plex-nav .plex-subs{gap:30px}
+#viewPlex .media-hero,#viewJellyfin .media-hero{top:146px;height:316px}
+/* Plex's backdrops without hard edges: the picture blurred over the whole screen, the sharp one top right fading
+   out to the left and the bottom, and a shade where the words and rows are. */
+#viewPlex,#viewJellyfin,#viewMedia,.plex-page,.vod-home{background:var(--ink)}
+.plex-bg{position:absolute;top:0;right:0;bottom:0;left:0;background-size:cover;background-position:center;opacity:0;transition:opacity .5s ease;transform:scale(1.08)}
+/* Two backdrop layers (plexart.js) that cross-fade.  The sharp picture is 1000x563 scaled 1.5 by the graphics chip
+   to its 1500x844 place: decoding the full-size one cost the TV most of a key press. */
+.plex-art{position:absolute;top:0;right:-12px;bottom:-12px;left:0;opacity:0;transition:opacity .45s ease;will-change:opacity}
+.plex-art.on{opacity:1}
+/* A movie's trailer behind its page (plexpage.js backTrailer): the whole screen, under the page's shade, faded in
+   once it plays. */
+.plex-trailer{position:absolute;top:0;left:0;width:1920px;height:1080px;object-fit:cover;background:#000;opacity:0;transition:opacity .8s ease}
+.plex-trailer.on{opacity:1}
+/* Watching the trailer full screen (▲): the page fades away and the trailer fills the screen, with a small bar. */
+.plex-page.trailer-full .plex-page-body,.plex-page.trailer-full .plex-shade,.plex-page.trailer-full .plex-art,.plex-page.trailer-full .plex-trailer-hint{opacity:0;transition:opacity .5s ease}
+.plex-page.trailer-full{background:#000}.plex-page.trailer-full .plex-trailer{z-index:3}
+.plex-trailer-bar{position:absolute;left:96px;right:96px;bottom:64px;z-index:4;opacity:0;transition:opacity .4s ease;text-shadow:0 2px 8px rgba(0,0,0,.8)}
+.plex-trailer-bar.show{opacity:1}
+.plex-trailer-bar .ptb-title{font-size:44px;font-weight:700;margin:6px 0 18px}
+.plex-trailer-bar .ptb-line{display:flex;align-items:center;gap:18px;font-size:24px}
+.plex-trailer-bar .media-progress{position:relative;-webkit-box-flex:0;flex:none;width:1480px;height:6px;left:auto;right:auto;bottom:auto}
+.plex-trailer-hint{position:absolute;top:44px;right:72px;z-index:4;padding:8px 18px;border-radius:999px;background:rgba(11,14,26,.6);font-size:22px;opacity:0;transition:opacity .5s ease}
+.plex-trailer-hint.show{opacity:1}
+.plex-art.on.stale{opacity:.3;transition:opacity .25s ease}
+.plex-art .plex-bg{opacity:1;transition:none}
+.plex-art .media-hero-art{opacity:1;transition:none}
+#viewPlex .media-bd,#viewJellyfin .media-bd,#viewMedia .media-bd,.plex-page .media-bd,.vod-home .plex-art .media-bd{width:1000px;height:563px;-webkit-transform:scale(1.5);transform:scale(1.5);-webkit-transform-origin:100% 0;transform-origin:100% 0;background:transparent;-webkit-mask-image:linear-gradient(to bottom,#000 0,#000 50%,transparent 100%)}
+/* The focus ring glides from poster to poster, and the row slides, both on the graphics chip. */
+.plex-ring{position:absolute;top:1px;left:-7px;box-sizing:border-box;border:5px solid var(--accent);border-radius:20px;pointer-events:none;opacity:0;transition:transform 170ms cubic-bezier(.2,.8,.2,1),opacity 120ms ease;will-change:transform}
+.plex-ring.round{border-radius:50%}
+.media-shelf.active .plex-ring{opacity:1}
+body.focus-ring .plex-ring{box-shadow:0 0 0 4px #fff}
+/* Layers that stay (no layer made and dropped at each key press): the ring and the rows' tracks. */
+#viewPlex .media-track,#viewJellyfin .media-track,.plex-page .media-track{transition:transform 220ms cubic-bezier(.2,.8,.2,1);will-change:transform}
+#viewPlex .media-tile.sel .media-art,#viewJellyfin .media-tile.sel .media-art,.plex-page .media-tile.sel .media-art,body.focus-ring #viewPlex .media-tile.sel .media-art,body.focus-ring #viewJellyfin .media-tile.sel .media-art,body.focus-ring .plex-page .media-tile.sel .media-art{box-shadow:none;transform:none}
+#viewPlex .media-hero-art,#viewJellyfin .media-hero-art,#viewMedia .media-hero-art,.vod-home .plex-art .media-hero-art{-webkit-mask-image:linear-gradient(to right,transparent 0,rgba(0,0,0,.6) 22%,#000 45%)}
+/* Up past the top too: the blurred backdrop (plex-bg) reaches above the view, and the top few pixels showed it bright, unshaded. */
+.plex-shade{position:absolute;top:-48px;right:-12px;bottom:-12px;left:0;background:linear-gradient(180deg,rgba(11,14,26,.8) 0,rgba(11,14,26,.8) 48px,rgba(11,14,26,0) 22%),linear-gradient(90deg,var(--ink) 0,rgba(11,14,26,.72) 30%,rgba(11,14,26,0) 62%),linear-gradient(0deg,var(--ink) 0,rgba(11,14,26,.86) 40%,rgba(11,14,26,0) 70%),rgba(11,14,26,.35)}
+#viewPlex .media-title.unseen,#viewJellyfin .media-title.unseen,#viewPlex .media-kicker.unseen,#viewJellyfin .media-kicker.unseen,#mediaMovie .media-title.unseen,#mediaShow .media-title.unseen{visibility:hidden}
+/* Words over a bright backdrop: a shadow under them, and the top of the screen shaded (plex-shade). */
+#viewPlex .media-tab,#viewJellyfin .media-tab,#viewMedia .media-tab{background:none;border:0;border-radius:10px;padding:6px 2px;font-size:26px;font-weight:500;color:#b3bcd6;text-shadow:0 1px 8px rgba(0,0,0,.75);box-shadow:none;transition:color 140ms ease,background 140ms ease}
+#viewPlex .plex-subs .media-tab,#viewJellyfin .plex-subs .media-tab{font-size:22px}
+#viewPlex .media-tab.on,#viewJellyfin .media-tab.on,#viewMedia .media-tab.on{color:#fff;font-weight:700;box-shadow:inset 0 -4px 0 var(--accent);border-radius:0}
+#viewPlex .plex-subs .media-tab.on,#viewJellyfin .plex-subs .media-tab.on{font-weight:600;box-shadow:inset 0 -3px 0 var(--accent)}
+#viewPlex .media-tabs.focus .media-tab.on,#viewJellyfin .media-tabs.focus .media-tab.on,#viewMedia .media-tabs.focus .media-tab.on{background:#f2f4fa;color:#0b0e14;box-shadow:none;border-radius:10px;padding:6px 16px;margin:0 -14px;text-shadow:none}
+#viewPlex .media-logo,#viewJellyfin .media-logo,#mediaMovie .media-logo,#mediaShow .media-logo,#mediaInfo .media-logo{max-width:560px;max-height:120px;margin-bottom:12px;filter:drop-shadow(0 4px 18px rgba(0,0,0,.7))}
+#viewPlex .media-logo.small,#viewJellyfin .media-logo.small{max-width:420px;max-height:90px;margin-bottom:10px}
+/* Rows above the focused one fade out: their names and lines peeked over the next row. */
+#viewPlex .media-shelf,#viewJellyfin .media-shelf,#mediaMovie .media-shelf{transition:opacity .2s ease}
+#viewPlex .media-shelf.gone,#viewJellyfin .media-shelf.gone,#mediaMovie .media-shelf.gone{opacity:0}
+#viewPlex .media-shelf.far,#viewJellyfin .media-shelf.far{display:none}
+.plex-rank{position:absolute;z-index:3;left:10px;bottom:2px;font-size:96px;line-height:1;font-weight:900;color:#fff;-webkit-text-stroke:3px rgba(0,0,0,.65);text-shadow:0 4px 18px rgba(0,0,0,.8)}
+.plex-page{position:absolute;top:0;right:0;bottom:0;left:0;z-index:5}
+/* The page reaches past the screen's edges (a TV's picture position can move the app a few pixels), so nothing of the
+   Plex tab behind shows along the right or the bottom. */
+.plex-page::before{content:'';position:absolute;top:0;left:-12px;right:-12px;bottom:-12px;background:var(--ink)}
+.plex-page-body{position:absolute;top:0;right:0;bottom:0;left:0}
+.plex-page-top{position:absolute;left:152px;top:90px;width:900px;text-shadow:0 2px 12px rgba(0,0,0,.85)}
+.plex-badges{display:flex;gap:10px;flex-wrap:wrap;margin:14px 0 6px}
+.plex-badge{font-size:18px;font-weight:700;padding:4px 12px;border-radius:8px;border:2px solid rgba(255,255,255,.35)}
+.plex-score{font-size:18px;font-weight:700;padding:4px 12px;border-radius:8px;background:rgba(61,220,151,.18);color:#6fe8b2}
+.plex-summary{-webkit-line-clamp:3}
+.plex-people{font-size:21px;color:var(--muted);margin-top:12px}
+.plex-btns{position:absolute;left:152px;top:640px;display:flex;gap:16px}
+.plex-btn{height:72px;line-height:72px;padding:0 30px;border-radius:999px;font-size:24px;font-weight:600;background:rgba(255,255,255,.08);border:3px solid rgba(255,255,255,.22);white-space:nowrap}
+.plex-btn.main{background:#f2f4fa;color:#0b0e1a;border-color:#f2f4fa}
+.plex-btn.sel{box-shadow:0 0 0 5px var(--accent);transform:scale(1.04)}
+/* A page scrolls as one: the top and the buttons go up and its rows come into view (Cast and crew, Seasons…). */
+.plex-page-scroll{position:absolute;top:0;left:0;right:0;height:100%;transition:transform .28s ease;will-change:transform}
+.plex-page-rows{position:absolute;left:138px;right:0;top:830px}
+.plex-page .media-bd{transition:opacity .3s ease}.plex-page.rows .media-bd{opacity:.18}.plex-page.rows .plex-art .plex-bg{opacity:.5}
+.plex-tile-person .media-art{border-radius:50%;overflow:hidden}
+.plex-tile-person .media-tile-title,.plex-tile-person .media-tile-year{text-align:center}
+.plex-page-track{position:absolute;left:152px;top:740px;font-size:21px;color:var(--muted);white-space:pre}
+.plex-empty{position:absolute;left:152px;top:520px;font-size:28px;color:var(--muted)}
+.media-shelf-stage{position:relative;transition:transform 210ms ease;will-change:transform}
+.media-shelf{position:absolute;left:0;right:0;top:0;height:480px}
+.media-shelf-title{height:50px;display:flex;align-items:baseline;gap:18px;padding-left:4px;white-space:nowrap;overflow:hidden}
+.media-shelf-title h2{font-size:30px;font-weight:600;color:var(--muted)}
+.media-shelf.active .media-shelf-title h2{color:var(--text)}
+.media-shelf-count{font-size:22px;color:var(--muted);overflow:hidden;text-overflow:ellipsis}
+.media-track{position:relative;height:420px}
+.media-tile{position:absolute;left:14px;top:8px;width:244px;cursor:pointer;transition:transform 180ms ease}
+.media-art{width:244px;height:366px;position:relative;overflow:hidden;border-radius:14px;background:linear-gradient(145deg,var(--raised),var(--panel));transition:transform 160ms ease,box-shadow 160ms ease;transform-origin:50% 60%}
+.media-cover{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover;transition:opacity 220ms ease}
+.media-cover.wait{opacity:0}
+.media-collage{position:absolute;top:0;left:0;right:0;bottom:0;background:#111}
+.media-collage .media-cover{width:50%;height:50%}
+.media-collage .media-cover:nth-child(2){left:50%}.media-collage .media-cover:nth-child(3){top:50%}.media-collage .media-cover:nth-child(4){top:50%;left:50%}
+.media-collage.n1 .media-cover{width:100%;height:100%}
+.media-collage.n2 .media-cover{height:100%}
+.media-collage.n3 .media-cover:nth-child(3){width:100%}
+.media-seeall{position:absolute;top:0;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;justify-content:center;background:rgba(8,10,18,.7);color:#fff;font-size:26px;font-weight:600}
+.media-seeall svg{width:64px;height:64px;margin-bottom:12px;fill:none;stroke:currentColor;stroke-width:1.6}
+.media-monogram{display:block;text-align:center;line-height:340px;font-size:84px;color:var(--dim);font-weight:700}
+.media-tile.sel{z-index:2}
+.media-tile.sel .media-art{box-shadow:0 0 0 5px var(--accent);transform:scale(1.06)}
+/* The poster grows 6% when focused (discussion #184: 3% was hard to see from the couch), mostly upward, so its name
+   and the next shelf's title stay where they are. */
+.media-tile .media-art{transform-origin:50% 85%}
+body.focus-ring .media-tile.sel .media-art{box-shadow:0 0 0 5px var(--accent),0 0 0 9px #fff}
+.media-tile-title{font-size:22px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:12px;padding:0 3px}
+.media-tile.sel .media-tile-title{color:var(--text)}
+/* My media and the Movies and Shows homes: the ring sits clear of the title under the poster, as in Plex (Bob, Dec 1: the
+   poster grew 6 % and its ring touched the name).  No growing, and a little more room above the name. */
+#viewMedia .media-tile.sel .media-art,.vod-home .media-tile.sel .media-art{transform:none}
+#viewMedia .media-tile-title,.vod-home .media-tile-title{margin-top:18px}
+.media-tile-year{font-size:19px;color:var(--dim);padding:0 3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.media-live .media-tile-year{color:var(--accent-text)}
+.media-favorite{position:absolute;top:322px;right:12px;color:#ff6b8a;font-size:26px;z-index:3;text-shadow:0 1px 4px rgba(0,0,0,.7)}
+/* Plex's corner: a show's episodes not watched yet, or ✓ on what's watched.  Flush with the poster's corner, small, quiet. */
+.media-mark{position:absolute;top:0;right:0;z-index:3;min-width:38px;height:38px;padding:0 9px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;background:rgba(10,10,12,.86);color:#fff;font-size:20px;font-weight:700;border-bottom-left-radius:10px}
+.media-mark:empty{display:none}
+.media-mark.done{color:var(--accent-text);font-size:19px}
+/* New since your last visit: a small dot by the name, nothing on the picture. */
+.media-tile-title.is-new::before,.mgr-name.is-new::before{content:'';display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--accent);margin-right:9px;vertical-align:middle;position:relative;top:-2px}
+.media-progress{height:7px;position:absolute;left:0;right:0;bottom:0;background:rgba(0,0,0,.5);z-index:3}
+.media-progress i{display:block;height:100%;background:var(--accent)}
+.media-tag{position:absolute;top:12px;left:12px;z-index:3;padding:2px 10px;border-radius:8px;font-size:18px;font-weight:700;background:rgba(0,0,0,.72);color:var(--text);white-space:nowrap}
+.media-tag:empty{display:none}
+.media-tag.on{color:var(--accent-text);box-shadow:inset 0 0 0 2px var(--accent);padding-left:26px}
+.media-tag.on::before{content:'';position:absolute;left:10px;top:50%;width:8px;height:8px;margin-top:-4px;border-radius:50%;background:var(--accent)}
+.media-shelf-empty{position:absolute;top:56px;left:4px;font-size:22px;color:var(--dim)}
+@media (prefers-reduced-motion:reduce){.media-shelf-stage,.media-tile,.media-art,.media-hero-art,.media-cover{transition:none}}
+body.media-open:not(.full) #clock{text-shadow:0 2px 10px rgba(0,0,0,.85),0 0 2px rgba(0,0,0,.9)}
+
+.tmdb-credit{display:flex;align-items:center;padding:18px 24px;color:var(--muted);font-size:20px}
+.tmdb-credit img{flex:none;margin-right:24px;width:120px;height:auto}
+
+/* ---------- Arrange shelves (arrange.js): a list moved with the remote ---------- */
+.arrange{position:fixed;top:0;left:0;right:0;bottom:0;z-index:60;background:rgba(5,7,14,.72);display:flex;align-items:center;justify-content:center}
+.arrange.hidden{display:none}
+.arrange-panel{width:960px;background:var(--panel);border-radius:20px;padding:30px 0 22px;box-shadow:0 24px 90px rgba(0,0,0,.6)}
+.arrange-title{font-size:34px;padding:0 40px}
+.arrange-help{font-size:22px;color:var(--muted);padding:6px 40px 16px;border-bottom:1px solid var(--line);margin-bottom:8px}
+.arrange-list{list-style:none;margin:0;padding:0}
+.arrange-more{height:0;overflow:hidden;font-size:20px;font-weight:700;color:var(--accent,#4c9fff);text-align:center;letter-spacing:.5px}.arrange-more.on{height:auto;padding:6px 0}.arrange-more.down.on{border-top:1px solid var(--line);margin-top:6px;padding-top:10px}
+.arrange-row{display:flex;align-items:center;gap:18px;padding:10px 40px;font-size:26px;cursor:pointer}
+.arrange-row small{display:block;font-size:19px;color:var(--muted)}
+.arrange-grip{width:28px;color:var(--dim);font-size:26px;text-align:center}
+.arrange-name{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.arrange-pos{width:54px;text-align:right;font-size:21px;color:var(--muted)}
+.arrange-switch{width:56px;height:30px;border-radius:15px;background:var(--raised);position:relative;flex:none}
+.arrange-switch::after{content:'';position:absolute;top:4px;left:4px;width:22px;height:22px;border-radius:50%;background:var(--muted)}
+.arrange-switch.on{background:var(--accent)}
+.arrange-switch.on::after{left:30px;background:#fff}
+.arrange-row.off .arrange-name{color:var(--dim)}
+.arrange-row.sel{background:var(--accent);color:var(--on-accent)}
+.arrange-row.sel small,.arrange-row.sel .arrange-pos,.arrange-row.sel .arrange-grip{color:var(--on-accent-dim)}
+.arrange-row.sel .arrange-switch.on{background:var(--on-accent)}
+.arrange-row.moving{background:var(--accent2);box-shadow:0 8px 30px rgba(0,0,0,.45);transform:scale(1.02)}
+.arrange-row.action .arrange-name{color:var(--accent-text)}
+.arrange-row.action.sel .arrange-name{color:var(--on-accent)}
+
+/* ---------- The Movies and Shows home (vodhome.js): My media's look over the category list ---------- */
+#viewVod{position:relative}
+.vod-home{position:absolute;top:0;left:0;right:0;bottom:0;display:none;background:var(--ink);z-index:1;overflow:hidden}
+#viewVod.home-on .vod-home{display:block}
+.vod-wall-head{position:absolute;left:152px;top:36px;right:56px;display:none}
+.vod-wall-head .media-title{font-size:44px;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vod-wall-head .media-facts{margin-bottom:4px}
+.vod-wall-head .vod-wall-plot{margin:0;max-width:1500px;font-size:22px;line-height:30px;max-height:60px;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.vod-wall-box{position:absolute;left:152px;top:250px;right:0;bottom:0;overflow:hidden;display:none}
+.vod-wall{position:relative;transition:transform 200ms ease}
+.vod-home.wall .vod-wall-head,.vod-home.wall .vod-wall-box{display:block}
+.vod-home.wall .media-bd,.vod-home.wall .media-hero,.vod-home.wall .media-shelves,.vod-home.wall .plex-art,.vod-home.wall .plex-shade{display:none}
+/* Poster size on the home (vodhome.js SIZES): Medium and Small posters, and a shorter title block at the top so more shelves fit */
+.vod-home.ps-medium .media-track{height:380px}
+.vod-home.ps-medium .media-tile{width:196px}
+.vod-home.ps-medium .media-art{width:196px;height:294px}
+.vod-home.ps-medium .media-monogram{line-height:280px;font-size:68px}
+.vod-home.ps-medium .media-favorite{top:252px}
+.vod-home.ps-medium .media-hero{height:330px}
+.vod-home.ps-medium .media-shelves{top:400px}
+.vod-home.ps-small .media-track{height:326px}
+.vod-home.ps-small .media-tile{width:160px}
+.vod-home.ps-small .media-art{width:160px;height:240px}
+.vod-home.ps-small .media-monogram{line-height:228px;font-size:56px}
+.vod-home.ps-small .media-favorite{top:200px}
+.vod-home.ps-small .media-tile-title{font-size:20px}
+.vod-home.ps-small .media-tile-year{font-size:17px}
+.vod-home.ps-small .media-hero{height:270px}
+.vod-home.ps-small .media-logo{max-height:96px;margin-bottom:10px}
+.vod-home.ps-small .media-title{font-size:48px;-webkit-line-clamp:1}
+.vod-home.ps-small .media-summary{-webkit-line-clamp:1}
+.vod-home.ps-small .media-shelves{top:336px}
+body.vod-home-open:not(.full) #clock{text-shadow:0 2px 10px rgba(0,0,0,.85),0 0 2px rgba(0,0,0,.9)}
+
+/* ---------- Movies on now (onnow.js): the focused movie large over its backdrop, big posters below ---------- */
+.view.onnow{position:relative;display:block;padding:0 0 0 152px;overflow:hidden}
+.on-hero{position:relative;height:470px;margin-left:-152px;padding:56px 56px 0 152px;overflow:hidden}
+.on-bd{position:absolute;top:0;right:0;width:1320px;height:100%;background:var(--panel) center/cover no-repeat}
+.on-fade{position:absolute;top:0;right:0;bottom:0;left:0;background:linear-gradient(90deg,var(--ink) 0,var(--ink) 34%,rgba(0,0,0,0) 72%),linear-gradient(0deg,var(--ink) 0,rgba(0,0,0,0) 45%)}
+.on-info{position:relative;width:860px}
+.on-logo{display:block;max-width:560px;max-height:150px;object-fit:contain;object-position:left bottom;margin-bottom:22px}
+.on-title{font-size:64px;line-height:1.16;color:var(--text);margin:-.055em 0 calc(18px - .055em);font-weight:800;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.on-meta{color:var(--muted);font-size:25px;display:flex;align-items:center;gap:14px;white-space:nowrap}
+.on-where{color:var(--accent-text);font-size:26px;margin-top:10px}
+.on-facts{color:var(--muted);font-size:24px;margin-top:6px}
+.on-plot{color:var(--text);opacity:.85;font-size:24px;line-height:1.35;margin-top:14px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}
+.on-shelves{position:absolute;top:470px;left:152px;right:0;bottom:0;overflow:hidden}
+.on-stage{transition:transform .18s ease-out}
+.on-shelf{padding:0 0 26px 0}
+.on-shelf h3{font-size:28px;color:var(--muted);font-weight:600;margin:0 0 14px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.on-shelf h3 .on-sub{font-size:22px;font-weight:400;color:var(--muted);margin-left:18px;opacity:.85}
+.on-shelf.active h3{color:var(--text)}
+.on-track{display:flex;gap:24px;padding:6px 4px;transition:transform .18s ease-out}
+.on-card{flex:none;width:300px}
+.on-art{position:relative;width:300px;height:450px;border-radius:14px;overflow:hidden;background:var(--raised)}
+.on-art img{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover}
+.on-ph{position:absolute;left:20px;right:20px;bottom:40px;font-size:30px;font-weight:700;color:var(--text)}
+.on-art img + .on-ph{display:none}
+.on-bar{position:absolute;left:0;right:0;bottom:0;height:8px;background:rgba(0,0,0,.55)}
+.on-bar b{display:block;height:100%;background:var(--accent)}
+/* Playing now or later: the guide's LIVE badge in the poster's corner, or the start time on a quieter poster. */
+.on-tag{position:absolute;top:12px;left:12px;padding:3px 12px;border-radius:8px;font-size:20px;font-weight:700;letter-spacing:.04em;background:rgba(0,0,0,.72);color:var(--text);white-space:nowrap}
+.on-tag:empty{display:none}
+.on-tag.live{color:var(--accent-text);box-shadow:inset 0 0 0 2px var(--accent);padding-left:30px}
+.on-tag.live::before{content:'';position:absolute;left:12px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:var(--accent)}
+.on-later .on-art img,.on-later .on-ph{opacity:.62}
+.on-later.focus .on-art img,.on-later.focus .on-ph{opacity:1}
+.on-later .on-cap .on-t{color:var(--muted)}
+.on-live .on-cap .on-t{color:var(--text)}
+.on-card.focus .on-art{box-shadow:0 0 0 5px var(--accent)}
+body.focus-ring .on-card.focus .on-art{box-shadow:0 0 0 5px var(--accent),0 0 0 9px #fff}
+.on-cap{display:flex;justify-content:space-between;gap:10px;margin-top:10px;font-size:22px;color:var(--muted);white-space:nowrap}
+.on-cap .on-ch{overflow:hidden;text-overflow:ellipsis;color:var(--text)}
+.on-card.focus .on-cap .on-ch{color:var(--accent-text)}
+.on-empty{position:absolute;top:300px;left:152px;right:152px;text-align:center}
+.on-empty b{display:block;font-size:40px;color:var(--text);margin-bottom:16px}
+.on-empty p{font-size:26px;color:var(--muted);max-width:1100px;margin:0 auto;line-height:1.4}
+body.onnow-open:not(.full) #clock{text-shadow:0 2px 10px rgba(0,0,0,.85),0 0 2px rgba(0,0,0,.9)}
+/* Guide row size (Settings > Guide): a little taller rows, with text and logos to match. */
+body.gr-l{--grow:112px}
+body.gr-l .gp,body.gr-l .gp .gt{font-size:26px}
+body.gr-l .gp .gs{font-size:20px}
+body.gr-l .gch .n{font-size:28px}
+body.gr-l .gch .num{font-size:26px}
+body.gr-xl{--grow:124px}
+body.gr-xl .gp,body.gr-xl .gp .gt{font-size:28px}
+body.gr-xl .gp .gs{font-size:21px}
+body.gr-xl .gch .n{font-size:30px}
+body.gr-xl .gch .num{font-size:28px;width:62px}
+body.gr-xl .gch .logo{width:112px;height:66px}
+body.gr-xl .gch .n{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.12}
+/* What's new (update.js): the release's lines as a short list over the buttons. */
+.upd-notes{display:flex;flex-direction:column}
+.upd-notes p{margin:0 0 14px;flex:none}
+.upd-notes ul{margin:0;padding-left:1.2em;line-height:1.35;flex:0 1 auto;min-height:0}
+.upd-more{flex:none;margin-top:8px;font-size:22px;color:var(--muted)}
+.upd-notes li{margin:0 0 8px}
+/* TV series from TMDB (series.js): the episode's title in front of its summary in the guide, and an
+   episode's picture (wide, 16:9) on the Shows screen in place of the show's poster. */
+.gd-desc .gd-eptitle{font-weight:700;margin-right:12px;color:var(--text)}
+.vod-poster.still{float:none;display:block;width:100%;height:324px;object-fit:cover;border-radius:12px;margin:0 0 20px}
+/* About this show (views.js showPanel): the poster at the left, the details and the next showings beside it. */
+.sp{display:flex;align-items:flex-start;margin-bottom:22px}
+.sp-poster{flex:none;width:250px;height:375px;object-fit:cover;border-radius:16px;margin-right:34px;box-shadow:0 14px 34px rgba(0,0,0,.5);background:var(--raised)}
+.sp-col{flex:1;min-width:0}
+.sp-line{color:var(--accent-text);font-size:24px}
+.sp-genre{color:var(--muted);font-size:22px;margin-top:4px}
+.sp-plot{margin:14px 0 10px;font-size:24px;line-height:1.4;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.sp-cast{color:var(--muted);font-size:21px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-head{margin-top:20px;padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.08);color:var(--muted);font-size:19px;letter-spacing:.07em;text-transform:uppercase}
+.sp-ep{display:flex;align-items:baseline;padding:8px 0;font-size:22px;border-bottom:1px solid rgba(255,255,255,.04)}
+.sp-ep.now .sp-when{color:var(--accent-text);font-weight:700}
+.sp-when{flex:none;width:210px;color:var(--muted)}
+.sp-num{flex:none;width:100px;font-weight:600}
+.sp-t{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-rem{flex:none;margin-left:14px;color:var(--accent-text);font-size:19px}
+.sp-none{color:var(--muted);font-size:21px;padding-top:8px}
+/* ---------- guide polish (alpha 94) ---------- */
+/* Above the channels: the day and time, and under it the group. */
+.guide-group{display:flex;flex-direction:column;justify-content:center;align-items:flex-start;text-align:left;line-height:1.15}
+.guide-group .gh-when{font-size:22px;font-weight:600;color:var(--accent-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.guide-group .gh-grp{font-size:18px;color:var(--muted);white-space:pre;overflow:hidden;text-overflow:ellipsis}
+/* The programmes and times are layers that slide when the guide scrolls in time; the time bar clips its own
+   (with room under it for the now dot). */
+.gpin,.gtin{position:absolute;left:0;top:0;right:0;bottom:0}
+.guide-times{overflow:hidden;padding-bottom:8px;margin-bottom:-8px}
+/* Still loading: a soft shimmer.  No information: quiet and smaller. */
+.gp.loading,.gp.nodata{color:var(--dim);font-size:20px}
+.gp.loading::before{content:'';position:absolute;top:0;bottom:0;left:0;width:40%;pointer-events:none;background:linear-gradient(90deg,rgba(255,255,255,0),rgba(255,255,255,.07),rgba(255,255,255,0));animation:gshim 1.6s ease-in-out infinite}
+@keyframes gshim{from{transform:translateX(-100%)}to{transform:translateX(250%)}}
+.gp.focus.loading,.gp.focus.nodata{color:var(--on-accent-dim)}
+/* A narrow programme (a short filler): the title on both lines, no times. */
+.gp.nar{padding-left:14px;padding-right:10px}
+.gp.nar.k-m,.gp.nar.k-s,.gp.nar.k-n,.gp.nar.k-c,.gp.nar.k-d{padding-left:22px}
+.gp.nar .gs{display:none}
+.gp.nar .gt{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.15;font-size:21px;overflow-wrap:break-word}
+/* The preview window before anything plays: the channel's logo large, its name, and what OK does. */
+.gpv-idle{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;width:100%;height:100%;padding:0 24px}
+.gpv-idle img{max-width:62%;max-height:120px;object-fit:contain;opacity:.92}
+.gpv-idle b{color:var(--text);font-size:26px;font-weight:600;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gpv-idle.nologo b{font-size:34px}
+.gpv-idle small{color:var(--dim);font-size:19px}
+/* Hide spoilers: the line saying a summary is hidden, quieter. */
+.guide-detail p.gd-desc.spoil,.vod-plot.spoil{color:var(--dim);font-style:italic;opacity:1}
+/* A list row's name scrolling across while it's focused (vlist.js marquee). */
+.row .name.mqn{text-overflow:initial;white-space:nowrap}
+.row .name .mqi{display:inline-block;white-space:nowrap}
+/* Bigger guide rows: the cut-off row under the last whole one fades out, so it's clear there are more channels
+   below (views.js PEEK). */
+.guide-body.more-down::after{content:'';position:absolute;left:0;right:0;bottom:0;height:var(--peek);z-index:4;pointer-events:none;background:linear-gradient(to bottom,rgba(0,0,0,0),var(--ink))}
+/* Theme: Terminal (views.js PALETTES.terminal).  Green phosphor on black, a monospace clock with a blinking
+   cursor, "$" before Settings headings and a soft glow on what's focused.  Nothing that changes a row's
+   width or adds a layer over the picture, so it costs a small TV nothing. */
+body.pal-terminal #clock,body.pal-terminal .sidenav .clock{font-family:"DejaVu Sans Mono","Roboto Mono",monospace;color:var(--accent)}
+body.pal-terminal #clock::after{content:"";display:inline-block;width:.55em;height:1em;margin-left:6px;vertical-align:-3px;background:var(--accent);animation:tb-cursor 1.1s steps(1) infinite}
+@keyframes tb-cursor{50%{opacity:0}}
+body.pal-terminal .opt.head{font-family:"DejaVu Sans Mono","Roboto Mono",monospace;letter-spacing:.02em}
+body.pal-terminal .opt.head::before{content:"$ ";color:var(--accent)}
+body.pal-terminal .opt.focus .ol,body.pal-terminal .set-nav.active div.on,body.pal-terminal .tab.on{text-shadow:0 0 10px rgba(57,255,122,.45)}
+
+/* ---------- A show's page (vod.js spDraw): details over its backdrop, season tabs, episode cards ---------- */
+.shp-page{position:absolute;top:0;left:0;right:0;bottom:0;display:none;background:var(--ink);z-index:3;overflow:hidden}
+#viewVod.show-on .shp-page{display:block}
+.shp-bd{position:absolute;top:0;right:0;width:1320px;height:620px;background:var(--panel) center/cover no-repeat}
+.shp-fade{position:absolute;top:0;right:0;width:1320px;height:620px;background:linear-gradient(90deg,var(--ink) 0,rgba(0,0,0,0) 60%),linear-gradient(0deg,var(--ink) 0,rgba(0,0,0,0) 55%)}
+.shp-info{position:absolute;left:152px;top:56px;width:900px;text-shadow:0 2px 12px rgba(0,0,0,.85)}
+.shp-info .shp-plot{-webkit-line-clamp:3;max-width:860px}
+.shp-empty{position:absolute;left:152px;top:520px;font-size:30px;color:var(--muted)}
+.shp-tabs{position:absolute;left:152px;right:56px;top:440px;display:flex;align-items:center;gap:14px;white-space:nowrap}
+.shp-tab{padding:12px 24px;border-radius:999px;background:rgba(255,255,255,.08);color:var(--muted);font-size:26px;font-weight:600;border:1px solid rgba(255,255,255,.1);transition:transform 140ms ease,background 140ms ease,color 140ms ease}
+.shp-tab.on{background:rgba(255,255,255,.2);color:var(--text);border-color:rgba(255,255,255,.22)}
+.shp-tab.sel{background:#fff;color:#0b0e14;border-color:#fff;transform:scale(1.05);box-shadow:0 10px 28px rgba(0,0,0,.45)}
+.shp-more{font-size:34px;color:var(--muted);padding:0 6px}
+.shp-track{position:absolute;left:152px;top:536px;display:flex;gap:26px}
+.shp-card{flex:none;width:400px;opacity:.82}
+.shp-card.sel{opacity:1}
+.shp-art{position:relative;width:400px;height:225px;border-radius:14px;overflow:hidden;background:var(--raised);border:4px solid transparent}
+.shp-card.sel .shp-art{border-color:var(--text);transform:scale(1.04)}
+.shp-pic{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover}
+.shp-pic.cover{object-position:center 22%;filter:brightness(.7)}
+.shp-num{position:absolute;top:10px;left:10px;background:rgba(0,0,0,.72);color:#fff;font-size:21px;font-weight:700;padding:4px 10px;border-radius:8px}
+.shp-done{position:absolute;top:10px;right:10px;background:var(--ok);color:var(--ink);font-size:21px;font-weight:800;padding:2px 10px;border-radius:8px}
+.shp-bar{position:absolute;left:0;right:0;bottom:0;height:7px;background:rgba(255,255,255,.25)}
+.shp-bar i{display:block;height:100%;background:var(--accent)}
+.shp-name{font-size:25px;font-weight:600;color:var(--text);margin-top:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shp-sub{font-size:21px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.shp-foot{position:absolute;left:152px;right:300px;top:880px;font-size:24px;line-height:1.38;color:var(--text);opacity:.9;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.shp-pos{position:absolute;right:56px;top:880px;font-size:22px;color:var(--muted)}
+
+/* ---------- Settings rows (the Settings overhaul): each kind its own look, so rows don't blend ---------- */
+/* The panel beside the page (settings.js help): the focused setting's name, its whole note and what the remote
+   does on it.  The page keeps the rest of the width. */
+.set-main{position:relative;padding-right:430px}
+.set-help{position:absolute;right:0;top:0;width:400px;max-height:100%;box-sizing:border-box;padding:26px 28px;border-radius:20px;background:var(--panel);border:2px solid rgba(255,255,255,.06);color:var(--text);font-size:23px;line-height:1.45;overflow:hidden}
+.set-help.empty{display:none}
+#viewSettings.pip .set-help{top:392px;max-height:calc(100% - 392px)}
+.set-help .sh-k{font-size:18px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);margin-bottom:12px}
+.set-help b{display:block;font-size:28px;font-weight:700;line-height:1.25;margin-bottom:12px}
+.set-help p{margin:0 0 14px;color:#c7cee6}
+.set-help .sh-how{color:var(--accent-text);font-size:21px}
+/* A long note that doesn't fit the panel (settings.js fitHelp): smaller steps. */
+.set-help.fit1{font-size:20px;line-height:1.38;padding:22px 24px}.set-help.fit1 b{font-size:25px}.set-help.fit1 .sh-how{font-size:19px}
+.set-help.fit2{font-size:18px;line-height:1.32;padding:18px 22px}.set-help.fit2 b{font-size:22px;margin-bottom:8px}.set-help.fit2 p{margin-bottom:10px}.set-help.fit2 .sh-how{font-size:17px}
+.set-help.fit3{font-size:16px;line-height:1.28;padding:16px 20px}.set-help.fit3 b{font-size:20px;margin-bottom:6px}.set-help.fit3 .sh-k{margin-bottom:6px}.set-help.fit3 p{margin-bottom:8px}.set-help.fit3 .sh-how{font-size:16px}
+/* A button that does its job now: filled, like a button.  One that deletes or resets: red, and it asks first. */
+.set-body .opt.tone-go .ol{color:var(--text)}
+.set-body .opt.tone-go{background:linear-gradient(90deg,rgba(91,140,255,.16),transparent 75%)}
+.set-body .opt.tone-go .ov:empty::before{content:'';display:inline-block;width:0;height:0;border-left:16px solid var(--accent);border-top:10px solid transparent;border-bottom:10px solid transparent}
+.set-body .opt.tone-danger .ol{color:#ff9a9d}
+/* Settings home (settings.js homeBuild): the section list and page give way to it. */
+#viewSettings.home > .set-nav,#viewSettings.home > .set-main{display:none}
+.set-home{flex:1;min-width:0;display:flex;flex-direction:column;gap:22px;overflow:hidden;padding:4px 24px 20px 18px;margin-left:-18px;position:relative}
+/* With the corner picture the chips wrap to a third line: a little tighter, and homePaint scrolls the focus into view. */
+#viewSettings.pip.home .set-home{display:flex;flex-direction:column;gap:16px}#viewSettings.pip.home .sh-tile{display:flex;flex-direction:column;padding:18px 22px;gap:8px}#viewSettings.pip.home .sh-chip{width:calc(33.333% - 14px);min-height:60px;padding:8px 12px;font-size:20px}#viewSettings.pip.home .sh-status{padding:16px 24px}
+.set-home.hidden{display:none}
+/* Each part keeps its own height: older TVs (Chromium 79, webOS 6) squeezed the status card and the rows of
+   tiles into each other and under the hint bar (issue #237).  The list moves by scrolling, never by shrinking. */
+.set-home > *{flex-shrink:0}
+/* More below the screen's edge (settings.js moreCue): the bottom fades out and a small cue in the hint
+   bar's empty right end names the next group, clear of the tiles (Bob, Dec 1: in the middle it covered them as they scrolled up). */
+.set-home.more{-webkit-mask-image:linear-gradient(to bottom,#000 calc(100% - 150px),transparent);mask-image:linear-gradient(to bottom,#000 calc(100% - 150px),transparent)}
+.sh-more{position:absolute;right:48px;bottom:-52px;display:flex;align-items:center;gap:8px;padding:6px 16px;border-radius:999px;background:var(--raised);border:1px solid var(--line);color:var(--muted);font-size:18px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;pointer-events:none;z-index:5}
+.sh-more b{color:var(--accent-text);animation:shMore 1.6s ease-in-out infinite}
+.sh-more.hidden{display:none}
+@keyframes shMore{0%,100%{transform:translateY(-3px)}50%{transform:translateY(4px)}}
+.sh-top{display:flex;align-items:center;gap:28px}
+.sh-title{flex:1;font-size:52px;font-weight:700;letter-spacing:-.02em}
+.sh-find{display:flex;align-items:center;gap:14px;width:620px;padding:16px 24px;border-radius:18px;background:var(--panel);border:2px solid rgba(255,255,255,.08);color:var(--muted);font-size:24px}
+.sh-find span{flex:1}.sh-find b{width:20px;height:20px;border-radius:5px}.sh-find em{font-style:normal;color:var(--text);font-size:20px}
+.sh-status{display:flex;flex-direction:column;gap:4px;padding:20px 28px;border-radius:22px;background:var(--panel);border:2px solid rgba(255,255,255,.08)}
+.sh-status b{font-size:28px;font-weight:600}.sh-status span{font-size:21px;color:var(--muted)}
+.sh-status.attn{background:rgba(61,220,151,.12);border-color:rgba(61,220,151,.55)}.sh-status.attn b{color:var(--ok)}
+.sh-head{font-size:20px;font-weight:700;letter-spacing:.12em;text-transform:uppercase;color:var(--accent-text);margin-top:6px}
+.sh-grid{display:flex;flex-wrap:wrap;margin:-10px}
+.sh-tile{display:flex;flex-direction:column;gap:10px;box-sizing:border-box;width:calc(25% - 20px);margin:10px;padding:24px 26px;border-radius:22px;background:var(--panel);border:2px solid rgba(255,255,255,.08);min-width:0}
+/* Servers and storage: two tiles wide, first in Library. */
+.sh-tile.wide{width:calc(50% - 20px)}
+/* A section's name wraps onto a second line rather than being cut (Bob, Dec 2: "Playlists and acc..." with bigger text or the preview window). */
+.sh-tile b{font-size:29px;font-weight:700;line-height:1.15;white-space:normal;overflow:hidden;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow-wrap:anywhere;hyphens:auto}
+.sh-tile span{font-size:20px;color:var(--muted);min-height:26px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* Everything else: six small cards a row, an icon and the name (two lines at most), not pills that read as tags. */
+.sh-chips{display:flex;flex-wrap:wrap;margin:-7px}
+.sh-chip{display:flex;align-items:center;box-sizing:border-box;width:calc(16.666% - 14px);min-height:72px;margin:7px;padding:12px 14px;border-radius:16px;background:var(--panel);border:2px solid rgba(255,255,255,.08);font-size:21px;font-weight:600;line-height:1.2;color:#e8ecf8}
+.sh-chip .sh-ico{flex:0 0 auto;width:40px;height:40px;margin-right:12px;border-radius:11px}
+.sh-chip .sh-ico svg{left:8px;top:8px;width:24px;height:24px}
+.sh-chip span{min-width:0;overflow:hidden;overflow-wrap:break-word;word-break:break-word;-webkit-hyphens:auto;hyphens:auto}
+.set-home .focus{background:var(--raised);border-color:#fff;color:var(--text);transform:scale(1.03);box-shadow:0 14px 36px rgba(0,0,0,.45)}
+/* The status card runs the whole width: 3% of it was more than the page's 18 px of room, and its left edge was cut off when
+   focused (an update ready).  It grows by 1.2% instead, about the same few pixels as a tile. */
+.set-home .sh-status.focus{transform:scale(1.012)}
+.sh-ico{display:block;width:44px;height:44px;border-radius:12px;background:rgba(91,140,255,.18);color:var(--accent-text);position:relative}
+.sh-ico svg{position:absolute;left:9px;top:9px;width:26px;height:26px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.ico-sports,.ico-bell{background:rgba(255,180,94,.18);color:#ffb45e}
+.ico-play,.ico-audio{background:rgba(51,225,255,.15);color:#33e1ff}
+.ico-rec{background:rgba(255,107,107,.15);color:#ff8a8a}
+.ico-movies,.ico-media{background:rgba(160,130,255,.18);color:#bfa8ff}
+.set-body .opt{border-bottom:1px solid rgba(255,255,255,.05);margin-bottom:2px}
+.set-body .opt.focus{border-bottom-color:transparent}
+.set-body .opt .ol small{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+/* Headings: a small capital title with a line, space above. */
+.set-body .opt.head{min-height:0;padding:30px 24px 10px;border-bottom:0;font-size:24px;font-weight:700;letter-spacing:.02em;color:var(--accent-text)}
+.set-body .opt.head .ol{border-bottom:2px solid rgba(255,255,255,.08);padding-bottom:8px}
+.set-body .opt.head:first-child{padding-top:6px}
+/* A choice: its value in a pill, ‹ › when focused. */
+.set-body .opt.k-choice .ov{background:var(--raised);border-radius:999px;padding:6px 8px 6px 14px;color:var(--text);font-weight:600}
+.set-body .opt.k-choice.focus .ov{background:var(--accent);color:var(--on-accent)}
+.set-body .opt.k-choice.focus .ov .ar{color:var(--on-accent)}
+/* On / Off: a switch, the word beside it. */
+.set-body .opt.k-toggle .ov{font-size:22px;color:var(--muted);min-width:44px}
+.tgl{flex:none;position:relative;width:76px;height:40px;border-radius:999px;background:rgba(255,255,255,.18);transition:background .15s}
+.tgl i{position:absolute;top:5px;left:5px;width:30px;height:30px;border-radius:50%;background:#fff;transition:left .15s}
+.tgl.on{background:var(--ok)}
+.tgl.on i{left:41px}
+.set-body .opt.k-toggle.focus .tgl{box-shadow:0 0 0 3px var(--text)}
+/* A page: a chevron. */
+.set-body .opt.k-page .ov{color:var(--muted)}
+.set-body .opt.k-page .ov::after{content:'  ›';font-size:34px;line-height:0;vertical-align:-2px;color:var(--text);opacity:.7}
+.set-body .opt.k-page.focus .ov::after{opacity:1}
+/* A button: its name in the accent colour with an arrow. */
+.set-body .opt.k-action .ol{color:var(--accent-text);font-weight:600}
+.set-body .opt.k-action .ol small{font-weight:400}
+.set-body .opt.k-action.focus .ol{color:var(--text)}
+/* A fact: quiet, no focus, value in the text colour. */
+.set-body .opt.k-status{opacity:1;min-height:52px;padding-top:6px;padding-bottom:6px;border-bottom:0;background:rgba(255,255,255,.035);border-radius:0;margin:0}
+.set-body .opt.k-status .ol{color:var(--muted);font-size:23px}
+.set-body .opt.k-status .ov{color:var(--text);font-size:23px}
+/* A note or tip: smaller, a bar on the left. */
+.set-body .opt.k-note{opacity:1;min-height:0;padding:10px 24px 14px 30px;border-bottom:0}
+.set-body .opt.k-note .ol{font-size:22px;line-height:1.45;color:var(--muted);border-left:4px solid rgba(255,255,255,.14);padding-left:18px}
+.set-body .opt.tip .ol{color:var(--text);border-left-color:var(--accent)}
+/* Something that wants you (an update ready, a problem): it stands out. */
+.set-body .opt.attn{position:relative;box-shadow:inset 0 0 0 3px var(--ok);margin:8px 0}
+.set-body .opt.attn::before{content:'';position:absolute;top:0;right:0;bottom:0;left:0;border-radius:10px;background:var(--ok);opacity:.14;pointer-events:none}
+.set-body .opt.attn.focus::before{opacity:0}
+.set-body .opt.attn .ol{color:var(--ok);font-weight:700}
+/* The ring inside the row: the row is as wide as the list, which clips anything drawn outside it. */
+.set-body .opt.attn.focus{background:var(--ok);box-shadow:inset 0 0 0 4px var(--text)}
+.set-body .opt.attn.focus .ol,.set-body .opt.attn.focus .ol small,.set-body .opt.attn.focus .ov{color:var(--ink)}
+.set-nav div.attn::after{content:'';display:inline-block;width:14px;height:14px;border-radius:50%;background:var(--ok);margin-left:14px;vertical-align:2px}
+/* Advanced: the last row, set apart. */
+.set-body .opt.adv-row .ol{color:var(--text)}
+.set-body .opt.adv-row{border:1px dashed rgba(255,255,255,.18);border-radius:10px;margin-top:6px}
+.set-body .opt.jump .ov::after{content:'  ›'}
+.set-body .opt.attn .ov{color:var(--ink);background:var(--ok);font-weight:800;font-size:20px;letter-spacing:2px;padding:4px 14px;border-radius:999px}
+.set-body .opt.attn.focus .ov{background:var(--ink);color:var(--ok)}
+/* My media: a show's own page (media-showpage.js), in the Plex page's layout like the movie page: hidden until a show opens. */
+.plex-page.mshp{display:none}
+#viewMedia.mshp-on .plex-page.mshp{display:block;z-index:28}
+.shp-logo{display:block;max-width:620px;max-height:150px;object-fit:contain;object-position:left bottom;margin:6px 0 16px}
+.shp-logo.small{max-width:360px;max-height:72px;margin:0 0 10px}
+.mshp-noart{font-size:28px;font-weight:700;color:var(--muted);text-align:center;padding:12px}
+/* My media: a movie's own page (media-moviepage.js), like a show's. */
+/* My media's movie page in the Plex page's layout (media-moviepage.js): hidden until a movie opens. */
+.plex-page.mmp{display:none}
+#viewMedia.mmp-on .plex-page.mmp{display:block;z-index:29}
+.plex-page .plex-btn{position:relative;overflow:hidden}
+.plex-page .plex-btn.round{width:72px;padding:0;text-align:center;font-size:30px}
+.plex-page .plex-btn .mmp-btn-bar{left:30px;right:30px;bottom:10px}
+.plex-page .plex-btn.main .mmp-btn-bar{background:rgba(0,0,0,.15)}
+.plex-bg .plex-soft{position:absolute;top:0;left:0;width:100%;height:100%}
+.plex-initials{display:flex;align-items:center;justify-content:center;border-radius:50%;background:rgba(255,255,255,.1);font-size:54px;font-weight:600;color:var(--muted)}
+/* The trailer behind the page: YouTube's player a little larger than the screen, so its title and logo are cut off. */
+.plex-page .mmp-bgtrailer{border:0;pointer-events:none;left:-120px;top:-68px;width:2160px;height:1216px}
+.mmp-logo{max-width:620px;max-height:170px;display:block;margin:6px 0 10px}
+.mmp-plot{-webkit-line-clamp:4}
+.mmp-who{font-size:23px;color:var(--muted);margin-top:12px;max-width:860px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mmp-buttons{position:absolute;left:152px;top:566px;display:flex;align-items:center;gap:16px}
+.mmp-btn.shp-trl{display:inline-flex;width:auto;margin-top:18px;height:44px;padding:0 22px;font-size:20px;border-radius:22px}
+.mmp-btn.shp-trl.sel{transform:scale(1.04)}
+.mmp-btn{position:relative;display:flex;align-items:center;gap:12px;height:62px;padding:0 30px;border-radius:31px;background:rgba(255,255,255,.10);color:rgba(255,255,255,.92);font-size:24px;font-weight:600;letter-spacing:.2px;white-space:nowrap;overflow:hidden;border:1px solid rgba(255,255,255,.16);transition:transform 140ms ease,background 140ms ease,color 140ms ease,box-shadow 140ms ease}
+.mmp-btn small{font-size:19px;font-weight:500;color:inherit;opacity:.62;letter-spacing:0}
+.mmp-btn.main{padding:0 34px;background:rgba(255,255,255,.16)}
+.mmp-btn.round{width:62px;padding:0;justify-content:center;font-size:26px}
+/* Focused: solid white with dark text, lifted a little, no coloured ring (Plex, Apple TV) */
+.mmp-btn.sel{background:#fff;color:#0b0e14;border-color:#fff;transform:scale(1.06);box-shadow:0 12px 32px rgba(0,0,0,.5)}
+.mmp-btn.sel small{opacity:.55}
+/* How far you got: a hairline along the bottom, in the text's own colour */
+.mmp-btn-bar{position:absolute;left:30px;right:30px;bottom:9px;height:3px;border-radius:2px;background:rgba(255,255,255,.2);overflow:hidden}
+.mmp-btn.sel .mmp-btn-bar{background:rgba(0,0,0,.12)}
+.mmp-btn-bar i{display:block;height:100%;border-radius:2px;background:currentColor;opacity:.85}
+.mmp-trailer{position:fixed;left:0;top:0;width:1920px;height:1080px;z-index:200;background:#000}
+.mmp-trailer iframe{width:100%;height:100%;border:0}
+.mmp-trailer-tip{position:absolute;left:50%;top:40px;transform:translateX(-50%);padding:12px 28px;border-radius:999px;background:rgba(0,0,0,.72);color:#fff;font-size:24px;white-space:pre;transition:opacity 600ms ease}
+.mmp-trailer-tip.fade{opacity:0}
+.mmp-btn-name{position:absolute;left:152px;top:646px;font-size:20px;color:var(--muted)}
+.mmp-more-title{top:704px}
+.mmp-more{position:absolute;left:152px;top:752px;display:flex;gap:22px}
+.mmp-poster{position:relative;flex:none;width:150px;height:225px;border-radius:12px;overflow:hidden;background:var(--raised);border:4px solid transparent;opacity:.8;display:flex;align-items:center;justify-content:center}
+.mmp-poster.this{opacity:1;box-shadow:0 0 0 2px var(--accent)}
+.mmp-poster.sel{opacity:1;border-color:var(--text);transform:scale(1.05)}
+/* My media's library grid (media-grid.js): the whole list as posters, letters down the right. */
+.mgr{position:absolute;top:0;left:0;right:0;bottom:0;display:none;background:var(--ink);z-index:29;overflow:hidden}
+#viewMedia.mgr-on .mgr{display:block}
+.mgr-head{position:absolute;left:152px;top:44px;right:160px}
+.mgr-title{font-size:52px;font-weight:800;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mgr-sub{font-size:24px;color:var(--muted);margin-top:6px}
+.mgr-grid{position:absolute;left:136px;top:186px;right:140px;bottom:0;overflow:hidden;-webkit-mask-image:linear-gradient(180deg,#000 80%,transparent)}
+.mgr-tile{position:absolute;width:164px;opacity:.85}
+.mgr-tile.sel{opacity:1}
+.mgr-art{position:relative;width:164px;height:246px;border-radius:12px;overflow:hidden;background:var(--raised);border:4px solid transparent;display:flex;align-items:center;justify-content:center}
+.mgr-tile.sel .mgr-art{border-color:var(--text);transform:scale(1.05)}
+.mgr-pic{position:absolute;top:0;left:0;width:100%;height:100%;object-fit:cover}
+.mgr-count{position:absolute;right:8px;bottom:8px;background:rgba(0,0,0,.78);color:#fff;font-size:20px;font-weight:700;padding:2px 10px;border-radius:8px}
+.mgr-name{font-size:20px;font-weight:600;color:var(--text);margin-top:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mgr-year{font-size:19px;color:var(--muted);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mgr-art .media-mark{min-width:30px;height:30px;font-size:17px;padding:0 7px;border-bottom-left-radius:8px}
+/* Categories, as Plex's: the genre's name over a tinted picture from it. */
+.mgr-cat .mgr-pic{opacity:.45;filter:saturate(.7)}
+.mgr-cat{background:linear-gradient(160deg,#3a4f8f,#1d2547)}
+.mgr-cat + .mgr-year{margin-top:12px}
+.mgr-cat-name{position:absolute;left:8px;right:8px;top:50%;transform:translateY(-50%);text-align:center;color:#fff;font-size:24px;font-weight:800;line-height:1.15;text-shadow:0 2px 8px rgba(0,0,0,.8)}
+.mgr-xl .mgr-cat-name{font-size:30px}.mgr-small .mgr-cat-name{font-size:19px}
+.mgr-xl .mgr-name{font-size:26px}.mgr-xl .mgr-year{font-size:23px}.mgr-large .mgr-name{font-size:22px}.mgr-small .mgr-name{font-size:18px}.mgr-small .mgr-year{font-size:17px}
+.mgr-letters{position:absolute;right:44px;top:120px;bottom:80px;width:56px;display:flex;flex-direction:column;justify-content:space-between;align-items:center}
+.mgr-letter{font-size:21px;font-weight:700;color:var(--text);width:40px;height:30px;line-height:30px;text-align:center;border-radius:8px}
+.mgr-letter.none{color:var(--muted);opacity:.35}
+.mgr-letter.cur{color:var(--accent)}
+.mgr-letter.sel{background:var(--accent);color:var(--on-accent)}
+.mgr-pos{position:absolute;right:160px;top:72px;font-size:22px;color:var(--muted)}
+.mgr-empty{top:300px}
+/* Burn-in protection (burnin.js): the dimming veil over everything but fullscreen video, and the shift's
+   transitions slow enough not to be seen. */
+/* TiviBro's screensaver (saver.js, saverfx.js): pictures that never stand still, a thin clock that drifts, and the
+   whole layer as bright as Settings > Screensaver > Brightness says (its opacity, set by saver.js). */
+.saver{position:fixed;top:0;left:0;width:1920px;height:1080px;background:#000;z-index:10000;opacity:0;pointer-events:none;transition:opacity 1.5s ease;overflow:hidden;color:#EEF1F6}
+.saver.on{opacity:1}
+/* Just dim the screen: the same dark veil as the old dimming (.burn-veil.on), TiviBro still faintly behind it. */
+.saver.dim{background:rgba(0,0,0,.7)}
+.saver.dim .saver-layer,.saver.dim .saver-veil{display:none}
+.saver-veil{position:absolute;top:0;left:0;width:1920px;height:1080px;background:#000;opacity:.2;pointer-events:none;transition:opacity 1.5s ease}
+.saver-layer{position:absolute;top:0;left:0;width:1920px;height:1080px;transition:transform 4s ease,opacity 1.5s ease}
+/* The moving picture (saverfx.js, a small canvas scaled up) or the space station footage, faded in once drawn. */
+/* The pictures and their shades reach 12px past every edge: once a minute the whole layer moves up to 8px (saver.js
+   nudge), and a shade that moved with it left the picture's edge uncovered, a bright line along the top. */
+.saver .sv-fx,.saver .sv-video{position:absolute;top:-12px;left:-12px;width:1944px;height:1104px;opacity:0;transition:opacity 2s ease}
+.saver .sv-fx.in,.saver .sv-video.in{opacity:1}
+.saver .sv-video{object-fit:cover;background:#000}
+.saver .sv-fx{background:#000}
+.saver .sv-shade{position:absolute;top:-12px;left:-12px;width:1944px;height:1104px}
+.saver .sv-shade.tr{background:linear-gradient(200deg,rgba(0,0,0,.5),rgba(0,0,0,0) 42%)}
+.saver .sv-shade.tl{background:linear-gradient(160deg,rgba(0,0,0,.5),rgba(0,0,0,0) 40%)}
+.saver .sv-shade.bl{background:linear-gradient(20deg,rgba(0,0,0,.55),rgba(0,0,0,0) 45%)}
+/* Whatever saver.js glides (drift): composited, so it moves by fractions of a pixel without stepping. */
+.saver .sv-move{position:absolute;will-change:transform;-webkit-backface-visibility:hidden;backface-visibility:hidden}
+.saver .sv-time{font-size:200px;font-weight:200;letter-spacing:-4px;line-height:.9;white-space:nowrap;text-shadow:0 4px 40px rgba(0,0,0,.35)}
+.saver .sv-time small{font-size:.22em;font-weight:300;letter-spacing:1px;margin-left:.25em;opacity:.75}
+.saver .sv-date{font-size:26px;font-weight:500;letter-spacing:.3em;text-transform:uppercase;opacity:.78;margin-top:28px;white-space:nowrap}
+.saver .sv-chip{display:inline-block;margin-top:32px;padding:10px 24px;border-radius:999px;background:rgba(0,0,0,.3);border:1px solid rgba(255,255,255,.16);font-size:24px;max-width:900px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.saver .sv-chip:before{content:'';display:inline-block;width:10px;height:10px;border-radius:50%;background:#7FB2FF;margin-right:12px;vertical-align:2px}
+.saver .sv-chip.live:before{background:#FF4D4D;box-shadow:0 0 12px #FF4D4D}
+/* Where the clock sits on each look, and its size. */
+.saver .at-l{left:130px;top:330px}
+.saver .at-tr{right:120px;top:100px;text-align:right}
+.saver .at-tl{left:120px;top:96px}
+.saver .at-bl{left:120px;bottom:110px}
+.saver .at-top{left:0;width:1920px;top:150px;text-align:center}
+.saver .at-bottom{left:0;width:1920px;bottom:110px;text-align:center}
+.saver .at-top .sv-time,.saver .at-tr .sv-time{font-size:170px}
+.saver .at-tl .sv-time,.saver .at-bottom .sv-time{font-size:140px}
+/* Glass: a frosted card with the clock and what's next, over slow colour. */
+.saver .sv-glass{left:150px;top:270px;width:760px;padding:56px 64px;border-radius:36px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.2);box-shadow:0 30px 80px rgba(0,0,0,.35)}
+.saver .sv-glass .sv-time{font-size:190px;text-shadow:none}
+.saver .sv-rule{height:1px;background:rgba(255,255,255,.22);margin:40px 0 28px}
+.saver .sv-kick{font-size:20px;font-weight:600;letter-spacing:.32em;text-transform:uppercase;opacity:.6}
+.saver .sv-next{font-size:34px;font-weight:600;margin-top:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.saver .sv-nextsub{font-size:26px;opacity:.7;margin-top:6px}
+/* Clock: one big thin clock, the seconds beside it, a line filling across each minute. */
+.saver .sv-sheen{left:-500px;top:-500px;width:2400px;height:1700px;background:radial-gradient(closest-side,#1B2433,rgba(5,7,11,0))}
+.saver .sv-big{left:150px;top:230px}
+.saver .sv-big .sv-date{margin:0 0 10px;font-size:24px;opacity:.55}
+.saver .sv-big .sv-row{display:flex;align-items:flex-start}
+.saver .sv-big .sv-time{font-size:400px;font-weight:100;letter-spacing:-10px}
+.saver .sv-secs{font-size:90px;font-weight:200;opacity:.5;margin:56px 0 0 30px}
+.saver .sv-ap{font-size:30px;letter-spacing:.2em;opacity:.6;margin:6px 0 0 34px}
+.saver .sv-bar{position:relative;width:1000px;height:2px;background:rgba(255,255,255,.12);margin-top:50px}
+.saver .sv-bar i{position:absolute;left:0;top:0;bottom:0;width:0;background:#fff;transition:width 1s linear}
+.saver .sv-line{font-size:30px;margin-top:34px;opacity:.82;white-space:nowrap}
+/* My teams: a scoreboard card, each game with its sport's badge (saver.js BADGE), gliding over the teams' colours. */
+.saver .sv-board{left:0;top:0;width:1240px;padding:44px 26px 20px;border-radius:40px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.16);box-shadow:0 30px 80px rgba(0,0,0,.35)}
+.saver .sv-bhead{display:flex;align-items:flex-end;justify-content:space-between;padding:0 34px 26px}
+.saver .sv-bhead .sv-time{font-size:110px;letter-spacing:-2px;text-shadow:none}
+.saver .sv-bhead .sv-date{margin:0;font-size:22px}
+.saver .sv-g{display:flex;align-items:center;height:104px;padding:0 34px;border-top:1px solid rgba(255,255,255,.08)}
+.saver .sv-g:first-of-type{border-top:0}
+.saver .sv-g>*{margin-right:22px}
+.saver .sv-badge{flex:none;display:flex;align-items:center;width:150px;height:46px;border-radius:14px;padding:0 14px;box-sizing:border-box;font-weight:700;font-size:21px;letter-spacing:.08em;white-space:nowrap;overflow:hidden}
+.saver .sv-badge svg{width:26px;height:26px;flex:none;margin-right:10px}
+.saver .sv-g img{width:58px;height:58px;object-fit:contain;flex:none}
+.saver .sv-tm{font-size:30px;font-weight:600;width:170px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:none}
+.saver .sv-sc{font-size:40px;font-weight:300;width:150px;text-align:center;flex:none;white-space:nowrap}
+.saver .sv-vs{width:150px;text-align:center;opacity:.4;font-size:24px;flex:none}
+.saver .sv-when{margin:0 0 0 auto!important;text-align:right;font-size:24px;opacity:.85;white-space:nowrap}
+.saver .sv-when b{display:block;margin-top:4px;font-weight:600}
+.saver .sv-live{color:#FF6B6B;font-weight:700;letter-spacing:.1em;font-size:20px}
+.saver .sv-live:before{content:'';display:inline-block;width:10px;height:10px;border-radius:50%;background:#FF4D4D;margin-right:8px;vertical-align:1px}
+/* From your Plex: a backdrop, dimmed and slowly zooming, with its title. */
+@keyframes svKen{0%{transform:scale(1.04) translate(0,0)}100%{transform:scale(1.16) translate(-60px,-30px)}}
+.saver .sv-art{position:absolute;top:0;left:0;width:1920px;height:1080px;background-size:cover;background-position:center;opacity:0;transition:opacity 3s ease;animation:svKen 120s ease-in-out infinite alternate}
+.saver .sv-art.in{opacity:.6}
+.saver .sv-artshade{position:absolute;top:-12px;left:-12px;width:1944px;height:1104px;background:linear-gradient(180deg,rgba(0,0,0,.8) 0,rgba(0,0,0,.35) 16%,rgba(0,0,0,0) 34%),linear-gradient(0deg,#000 0,rgba(0,0,0,.75) 28%,rgba(0,0,0,0) 60%),linear-gradient(90deg,rgba(0,0,0,.6) 0,rgba(0,0,0,0) 45%)}
+.saver .sv-title{left:120px;bottom:110px}
+.saver .sv-title .sv-kick{color:#8FB0EE;opacity:1;font-size:18px}
+.saver .sv-name{font-size:64px;font-weight:300;margin:10px 0}
+.saver .sv-facts{font-size:24px;font-weight:300;opacity:.75}
+.saver .at-tr.small .sv-time{font-size:90px;letter-spacing:-2px}
+.saver .at-tr.small .sv-date,.saver .sv-corner .sv-date{font-size:20px;margin-top:12px}
+/* The bouncing logo's clock: a small one that changes corner every five minutes. */
+@keyframes svCorner{0%,24%{transform:translate(0,0)}25%,49%{transform:translate(1180px,0)}50%,74%{transform:translate(1180px,-720px)}75%,100%{transform:translate(0,-720px)}}
+.saver .sv-corner{position:absolute;left:120px;top:860px;animation:svCorner 1200s steps(1) infinite;will-change:transform;opacity:.7}
+.saver .sv-corner .sv-time{font-size:72px;letter-spacing:-2px}
+/* The bouncing V (saver.js bounce): across in 21 s and down in 10.9 s, both 80 px a second, turning at the walls. */
+@keyframes svBx{from{transform:translateX(0)}to{transform:translateX(1680px)}}
+@keyframes svBy{from{transform:translateY(0)}to{transform:translateY(870px)}}
+.saver .sv-bx{position:absolute;left:0;top:0;animation:svBx 21s linear infinite alternate;will-change:transform}
+.saver .sv-by{animation:svBy 10.875s linear infinite alternate;will-change:transform}
+.saver .sv-v{display:block;opacity:.55;transition:opacity 1s}
+.saver .sv-v.corner{opacity:.85}
+.saver .sv-v .s1{stop-color:#4FB6FF}.saver .sv-v .s2{stop-color:#1F5FE8}
+.saver .sv-v.c1 .s1{stop-color:#46E0C8}.saver .sv-v.c1 .s2{stop-color:#11907E}
+.saver .sv-v.c2 .s1{stop-color:#B48CFF}.saver .sv-v.c2 .s2{stop-color:#6A3BD8}
+.saver .sv-v.c3 .s1{stop-color:#FF8FB8}.saver .sv-v.c3 .s2{stop-color:#D23C78}
+.saver .sv-v.c4 .s1{stop-color:#FFC56A}.saver .sv-v.c4 .s2{stop-color:#D9831C}
+.saver .sv-v.c5 .s1{stop-color:#8EE87A}.saver .sv-v.c5 .s2{stop-color:#2F9E3A}
+.burn-veil{position:fixed;top:0;left:0;right:0;bottom:0;background:#000;opacity:0;pointer-events:none;z-index:9999;transition:opacity 2s}
+.burn-veil.on{opacity:.7}
+/* Never over fullscreen video: the moment a channel or episode goes fullscreen, the dim is gone (burnin.js). */
+body.full .burn-veil{display:none}
+#app,#sidenav,#clock{transition:transform 3s linear}
+/* Settings: that a page goes on (settings.js scrollHint): a scroll bar, and More below / More above with a fade. */
+.set-sbar{position:absolute;top:8px;bottom:8px;right:2px;width:6px;border-radius:3px;background:rgba(255,255,255,.1);pointer-events:none}
+.set-sbar.hidden{display:none}
+.set-sbar i{position:absolute;left:0;top:0;width:6px;border-radius:3px;background:var(--accent);transition:transform .15s}
+.set-more{position:absolute;left:0;right:14px;height:44px;display:none;align-items:flex-end;justify-content:center;padding-bottom:6px;font-size:20px;font-weight:700;color:var(--accent-text);pointer-events:none}
+.set-more.on{display:flex}
+.set-more.below{bottom:0;background:linear-gradient(transparent,var(--ink) 75%)}
+.set-more.above{top:0;align-items:flex-start;padding:6px 0 0;background:linear-gradient(var(--ink) 25%,transparent)}
+
+/* Recording: a red dot before the title (recording now), a red ring (due to be). */
+.gp.rec .gt b::before,.gp.recsch .gt b::before{content:'';display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:9px;vertical-align:2px;box-sizing:border-box}
+.gp.rec .gt b::before{background:#e5393b}
+.gp.recsch .gt b::before{border:2px solid #e5393b}
+.gd-badge.rec{background:#4a1416;color:#ff8a8c;padding-left:30px;position:relative}
+.gd-badge.rec::before{content:'';position:absolute;left:12px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;background:#e5393b}
+
+/* Live pause to a USB drive: the card over the stage while the picture's let go. */
+.ts-card{position:absolute;top:0;right:0;bottom:0;left:0;z-index:5;display:flex;flex-direction:column;align-items:center;justify-content:center;background:radial-gradient(ellipse at center,#1b2230 0%,#0b0e14 70%);color:var(--text);text-align:center}
+.ts-card.hidden{display:none}
+.ts-card .ts-logo{max-width:220px;max-height:120px;object-fit:contain;margin-bottom:28px}
+.ts-card .ts-title{font-size:56px;font-weight:600;letter-spacing:.5px}
+.ts-card .ts-sub{font-size:26px;color:var(--muted);margin-top:12px}
+.ts-card .ts-hint{font-size:22px;color:var(--muted);margin-top:40px}
+.stage.preview .ts-card .ts-title{font-size:32px}.stage.preview .ts-card .ts-hint{display:none}
+
+/* Recordings (recordings.js): the list on the left, the focused one on the right, the drive at the top. */
+.view.recs{padding-right:0}
+.recs .rc-main{flex:1;min-width:0;display:flex;flex-direction:column;padding-right:40px}
+.recs .rc-head{display:flex;align-items:center;justify-content:space-between;margin-bottom:22px}
+.recs .rc-head h1{font-size:44px;font-weight:600;margin:0}
+.recs .rc-drive{display:flex;align-items:center;font-size:22px;color:var(--muted)}
+.recs .rc-dname{color:var(--text);margin-right:16px}
+.recs .rc-dbar{display:block;width:220px;height:8px;border-radius:4px;background:var(--line);overflow:hidden;margin-right:16px}
+.recs .rc-dbar b{display:block;height:100%;background:var(--accent)}
+.recs .rc-dbar.low b{background:var(--air)}
+.recs .rc-dfree.low{color:var(--air)}
+.recs .rc-headrow{display:flex;align-items:flex-end;height:58px;padding:0 0 10px 6px;font-size:22px;letter-spacing:.04em;text-transform:uppercase;color:var(--muted);border-bottom:1px solid var(--line);margin-bottom:6px}
+.recs .rc-headrow .rc-n{margin-left:12px;color:var(--dim)}
+.recs .rc-row{display:flex;align-items:center;height:86px;padding:0 22px;border-radius:12px;margin-bottom:6px;background:transparent}
+.recs .rc-row.sub{margin-left:56px}
+.recs .rc-row.focus{background:var(--accent);color:var(--on-accent)}
+.recs .rc-row.focus small{color:var(--on-accent-dim)}
+.recs .rc-ic{flex:none;width:40px;height:40px;margin-right:20px}
+.recs .rc-ic svg{width:40px;height:40px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.recs .rc-row.st-recording .rc-ic{color:var(--air)}
+.recs .rc-row.focus .rc-ic{color:inherit}
+.recs .rc-row.st-failed,.recs .rc-row.st-missed,.recs .rc-row.st-cancelled{color:var(--muted)}
+.recs .rc-txt{flex:1;min-width:0}
+.recs .rc-txt b{display:block;font-size:30px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.recs .rc-txt small{display:block;font-size:21px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:4px}
+.recs .rc-seen{display:block;height:5px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:6px;width:60%}
+.recs .rc-seen b{display:block;height:100%;background:var(--accent2)}
+.recs .rc-row.focus .rc-seen{background:var(--on-accent-dim)}
+.recs .rc-row.focus .rc-seen b{background:var(--on-accent)}
+.recs .rc-badge{flex:none;font-size:18px;font-weight:600;padding:3px 12px;border-radius:7px;margin-left:16px}
+.recs .rc-badge.rec{background:var(--air);color:#fff}
+.recs .rc-badge.new{background:var(--raised);color:var(--accent2)}
+.recs .rc-badge.over{background:var(--raised);color:#f0b429}
+.recs .rc-row.focus .rc-badge.new{background:var(--on-accent);color:var(--accent)}
+.recs .rc-chev{flex:none;font-size:28px;margin-left:16px;color:var(--muted)}
+.recs .rc-row.focus .rc-chev{color:inherit}
+.recs .rc-tick{flex:none;width:34px;height:34px;border-radius:8px;border:3px solid var(--muted);margin-right:18px;position:relative}
+.recs .rc-tick.none{visibility:hidden}
+.recs .rc-tick.on{background:var(--accent2);border-color:var(--accent2)}
+.recs .rc-tick.on::after{content:'';position:absolute;left:9px;top:3px;width:9px;height:17px;border:solid var(--ink);border-width:0 4px 4px 0;transform:rotate(45deg)}
+.recs .rc-empty{margin-top:140px;text-align:center}
+.recs .rc-empty b{display:block;font-size:40px;font-weight:600;margin-bottom:18px}
+.recs .rc-empty p{font-size:26px;color:var(--muted);max-width:1100px;margin:0 auto;line-height:1.5}
+.recs .rc-side{flex:none;width:560px;background:var(--panel);border-left:1px solid var(--line);padding:56px 48px}
+.recs .rc-side .rc-logo{max-width:180px;max-height:100px;object-fit:contain;margin-bottom:26px}
+.recs .rc-side h2{font-size:38px;font-weight:600;margin:0 0 10px;line-height:1.2}
+.recs .rc-side .rc-ch{font-size:24px;color:var(--muted);margin-bottom:20px}
+.recs .rc-side .rc-meta{font-size:22px;color:var(--muted);margin-bottom:16px}
+.recs .rc-side .rc-facts{font-size:24px;line-height:1.5;margin-bottom:16px}
+.recs .rc-side .rc-err{font-size:22px;color:var(--warn);line-height:1.4;margin-bottom:16px}
+.recs .rc-side .rc-watched{font-size:22px;color:var(--muted);margin-top:18px}
+.recs .rc-side .rc-seen.big{width:100%;height:8px;margin-bottom:10px}
+.gd-badge.up{background:var(--raised);color:var(--muted)}
+
+.recs .rc-poster{flex:none;width:48px;height:72px;margin:0 20px 0 -4px;border-radius:6px;overflow:hidden;background:var(--raised)}
+.recs .rc-poster img{width:100%;height:100%;object-fit:cover;display:block}
+.recs .rc-side{position:relative;overflow:hidden}
+.recs .rc-side .rc-bd{position:absolute;left:0;top:0;right:0;height:360px;background-size:cover;background-position:center top;opacity:.45}
+.recs .rc-side .rc-bd::after{content:'';position:absolute;left:0;right:0;bottom:0;height:200px;background:linear-gradient(transparent,var(--panel))}
+.recs .rc-side>*{position:relative}
+.recs .rc-side.has-bd{padding-top:150px}
+.recs .rc-side .rc-bigposter{width:160px;height:240px;object-fit:cover;border-radius:10px;margin-bottom:24px;box-shadow:0 12px 40px rgba(0,0,0,.5);display:block}
+.recs .rc-side .rc-tmdb{font-size:22px;color:var(--muted);margin:-4px 0 14px}
+.recs .rc-side .rc-ep{font-size:22px;color:var(--accent2);margin:-4px 0 14px}
+.recs .rc-side .rc-plot{font-size:22px;line-height:1.5;color:var(--text);opacity:.85;margin:6px 0 16px;max-height:200px;overflow:hidden}
+
+/* The live timeline (views.js): what's aired, what's kept (brighter), what's recorded (red), the dot, and the dot you
+   move with ▲ then ◀ ▶. */
+.osd.tl .bar{position:relative;overflow:visible;height:8px;border-radius:4px}
+.osd.tl .bar #osdBar{background:rgba(255,255,255,.32);border-radius:4px}
+.osd.tl .bar .tl-kept{position:absolute;top:0;bottom:0;background:var(--accent2);border-radius:4px}
+.osd.tl .bar .tl-rec{position:absolute;bottom:-7px;height:4px;background:var(--air);border-radius:2px}
+.osd .bar .tl-kept,.osd .bar .tl-rec,.osd .bar .tl-dot,.osd .bar .tl-ghost,.osd .bar .tl-label{display:none}
+.osd.tl .bar .tl-kept,.osd.tl .bar .tl-dot{display:block}
+.osd.tl .bar .tl-dot{position:absolute;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px;border-radius:50%;background:#fff;box-shadow:0 0 0 3px rgba(0,0,0,.35)}
+.osd.tl.scrub .bar .tl-dot{opacity:.45}
+.osd.tl.scrub .bar .tl-ghost{display:block;position:absolute;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px rgba(255,255,255,.85)}
+.osd.tl.scrub .bar .tl-label{display:block;position:absolute;bottom:22px;transform:translateX(-50%);white-space:nowrap;font-size:24px;background:rgba(11,14,26,.92);padding:6px 14px;border-radius:8px;border:2px solid var(--accent)}
+/* Multiview (multiview.js): the box with sound is the video (the stage, moved into it); the others are pictures. */
+#mv{position:absolute;top:0;left:0;width:1920px;height:1080px;z-index:6;pointer-events:none}
+body.mv-open #osd,body.mv-open #clock,body.mv-open .qpanel{display:none!important}
+/* Multiview over the guide (Hold OK > Watch in Multiview): the screen it was opened from goes, as it does from fullscreen.  On an
+   Android TV box the page is see-through around the boxes' videos, and the guide showed through over them. */
+body.mv-open #app{visibility:hidden}
+.stage.mv{z-index:5;border-radius:10px}
+.stage.mv.mv-wait{visibility:hidden}
+.stage .mv-still{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;z-index:0}
+.mv-title{position:absolute;left:48px;top:12px;font-size:30px;font-weight:700;color:#fff;text-shadow:0 2px 8px #000}
+.mv-box{position:absolute;border-radius:10px;background:#000;overflow:hidden;box-shadow:0 0 0 2px rgba(255,255,255,.14)}
+.mv-box.main{background:transparent}
+.mv-box.on{box-shadow:0 0 0 6px var(--accent,#3ea6ff)}
+.mv-box.empty{background:#11141f}
+.mv-box.empty .mv-label{top:50%;bottom:auto;left:0;right:0;max-width:none;transform:translateY(-50%);text-align:center;background:none;color:#9aa3b5;font-size:30px}
+.mv-pic{position:absolute;left:0;top:0;width:100%;height:100%;object-fit:contain;background:#000}
+
+/* The channel's name on a solid tag in the box's corner: a fade over the picture was lost on a news channel's own ticker */
+.mv-label{position:absolute;left:12px;bottom:12px;max-width:calc(100% - 24px);box-sizing:border-box;padding:6px 14px;border-radius:8px;font-size:24px;color:#fff;background:rgba(0,0,0,.74);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mv-box.failed .mv-label{color:#ffb4a8}
+.mv-hints{position:absolute;bottom:14px;left:0;right:0;text-align:center;font-size:22px;color:#cfd3dc;text-shadow:0 2px 6px #000}
+.mv-hints .mv-k{display:inline-block;margin:0 22px;white-space:pre}
+.mv-hints .mv-k.red::before,.mv-hints .mv-k.yellow::before,.mv-hints .mv-k.green::before{content:'';display:inline-block;width:16px;height:16px;border-radius:50%;margin-right:10px;vertical-align:-1px}
+.mv-hints .mv-k.red::before{background:#d6453d}.mv-hints .mv-k.yellow::before{background:#e0b630}.mv-hints .mv-k.green::before{background:#3fa85f}
+.mv-label{white-space:pre}
+.mv-snd{width:26px;height:26px;margin-right:10px;vertical-align:-5px;fill:#fff;stroke:#fff;stroke-width:2;stroke-linecap:round}
+/* Sports (sportshub.js): today's games as cards, a row per league */
+.view.sports{position:relative;display:block;padding:0 0 0 152px;overflow:hidden}
+.spo-head{position:absolute;left:152px;top:44px;right:56px;display:flex;align-items:baseline;gap:22px}
+.spo-head h1{font-size:44px;font-weight:800}
+.sp-sub{font-size:22px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-rows{position:absolute;left:128px;right:0;top:122px;bottom:70px;overflow:hidden;padding:8px 0 0 24px}
+.sp-stage{transition:transform .18s ease-out;will-change:transform}
+.sp-shelf{padding:0 0 30px}
+.sp-shelf h3{font-size:30px;font-weight:700;color:var(--muted);margin:0 0 14px 4px;white-space:nowrap}
+.sp-shelf.active h3{color:var(--text)}
+.sp-rsub{font-size:23px;font-weight:400;color:var(--muted);margin-left:16px}
+.sp-track{display:flex;gap:24px;padding:14px 6px;transition:transform .18s ease-out}
+/* No scale or fade on focus, and a plain background: on the TV each card grown by a transition was drawn again frame
+   by frame, and ▲ ▼ ran at about 12 frames a second for the first seconds (measured on a C2: 80 ms a frame, 21 without). */
+.sp-card{position:relative;flex:none;width:448px;height:252px;border-radius:18px;padding:20px 22px;background:var(--raised);border:2px solid rgba(255,255,255,.05)}
+.sp-card.focus{box-shadow:0 0 0 5px var(--accent),0 16px 36px rgba(0,0,0,.45)}
+body.focus-ring .sp-card.focus{box-shadow:0 0 0 5px var(--accent),0 0 0 9px #fff}
+.sp-card.post{opacity:.82}.sp-card.post.focus{opacity:1}
+/* Out of sight (sportshub.js paintOnly): kept in place, not painted. */
+.sp-shelf.sp-far,.sp-card.sp-far{visibility:hidden}
+.sp-team{display:flex;align-items:center;gap:18px;height:64px}
+.sp-logo{flex:none;width:58px;height:58px;display:flex;align-items:center;justify-content:center;font-size:16px;font-weight:800;color:var(--muted)}
+.sp-logo img{max-width:58px;max-height:58px;object-fit:contain}
+.sp-name{flex:1;min-width:0;font-size:30px;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-rank{display:inline-block;min-width:46px;font-size:22px;color:var(--muted);margin-right:6px;font-weight:700}
+.sp-rec{font-size:24px;color:var(--text);opacity:.72;margin-left:10px;font-weight:500}
+.sp-score{font-size:42px;font-weight:800;font-variant-numeric:tabular-nums}
+.sp-score.text{font-size:34px;white-space:nowrap}
+.sp-score.text small{font-size:20px;font-weight:600;color:var(--muted);margin-left:6px}
+.sp-team.lose .sp-name,.sp-team.lose .sp-score{color:var(--dim)}
+.sp-team.lose .sp-logo{opacity:.5}
+.sp-team.win .sp-name,.sp-team.win .sp-score{font-weight:800;color:var(--text)}
+.sp-win{flex:none;width:22px;margin-left:-6px;font-size:22px;color:var(--accent-text);text-align:right}
+.sp-event{font-size:26px;font-weight:700;line-height:1.25;max-height:100px;overflow:hidden}
+.sp-venue{font-size:20px;color:var(--muted);margin-top:6px}
+.sp-sic{flex:none;display:inline-flex;width:28px;height:28px}
+.sp-sic svg{width:100%;height:100%}
+.sp-sic.card{position:absolute;right:20px;bottom:18px;width:50px;height:50px}
+.sp-sic.big{width:34px;height:34px;vertical-align:-7px;margin-right:12px}
+.sp-meta{position:absolute;left:22px;right:84px;bottom:18px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 10px;font-size:22px;color:var(--muted);white-space:nowrap}
+.sp-live{background:var(--air);color:#fff;font-weight:800;font-size:17px;padding:3px 8px;border-radius:6px;letter-spacing:.06em}
+.sp-lg{font-size:17px;font-weight:700;color:var(--accent-text);letter-spacing:.04em}
+.sp-st{color:var(--text);font-weight:600;white-space:pre}
+.sp-ch{flex-basis:100%;order:9;display:flex;align-items:center;gap:8px;min-width:0;color:var(--text)}
+.sp-ch em{font-style:normal;background:rgba(255,255,255,.09);padding:3px 10px;border-radius:6px;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.sp-ch.none em{background:none;color:var(--dim);padding:0}
+.sp-dot{flex:none;width:9px;height:9px;border-radius:50%;background:var(--ok)}
+.sp-recb{position:absolute;top:-2px;left:18px;display:flex;align-items:center;gap:7px;background:#3a1418;color:#ffb3b8;font-weight:800;font-size:13px;padding:3px 10px;border-radius:0 0 8px 8px;letter-spacing:.06em}
+.sp-recb i{width:10px;height:10px;border-radius:50%;border:2px solid #ff4d5a}
+.sp-recb.on{background:#d23040;color:#fff}.sp-recb.on i{background:#fff;border-color:#fff}
+.sp-mine{position:absolute;top:-2px;right:18px;background:var(--accent);color:var(--on-accent);font-weight:800;font-size:13px;padding:3px 10px;border-radius:0 0 8px 8px;letter-spacing:.06em}
+.sp-empty{position:absolute;top:340px;left:152px;right:152px;text-align:center}
+.sp-empty b{display:block;font-size:38px;margin-bottom:14px}
+.sp-empty p{font-size:24px;color:var(--muted)}
+/* A game's page (sportshub.js page) */
+.sp-page{position:absolute;left:128px;right:0;top:0;bottom:0;background:var(--ink);z-index:4;padding:0 56px 0 24px}
+.sp-hero{position:absolute;left:0;right:56px;top:72px;height:284px;border-radius:24px;overflow:hidden;box-shadow:0 18px 50px rgba(0,0,0,.45)}
+.sp-side.lost img{opacity:.7;filter:grayscale(1) brightness(1.8) drop-shadow(0 6px 18px rgba(0,0,0,.6))}.sp-side.lost b{color:#aab2c8}
+.sp-wbadge{font-style:normal;margin-top:8px;font-size:18px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;background:#fff;color:#0b0e14;padding:3px 12px;border-radius:999px}
+.sp-big span.lost{opacity:.42}
+table.sp-lscore tr.won td{font-weight:800;color:var(--text)}
+table.sp-lscore tr.lost td{color:var(--dim)}
+table.sp-lscore tr.lost .sp-mini{opacity:.5}
+.sp-side{position:absolute;top:14px;width:340px;display:flex;flex-direction:column;align-items:center;text-align:center}
+.sp-side.l{left:40px}.sp-side.r{right:40px}
+.sp-side img{width:128px;height:128px;object-fit:contain;filter:drop-shadow(0 0 1.5px rgba(255,255,255,.75)) drop-shadow(0 6px 18px rgba(0,0,0,.6))}
+.sp-side b{font-size:34px;font-weight:800;margin-top:10px;white-space:nowrap;max-width:330px;overflow:hidden;text-overflow:ellipsis}
+.sp-side small{font-size:24px;color:#d3d9ea;margin-top:2px}
+.sp-mid{position:absolute;left:400px;right:400px;top:42px;text-align:center}
+.sp-big{font-size:118px;font-weight:900;line-height:1.05;letter-spacing:.02em;font-variant-numeric:tabular-nums;white-space:nowrap;text-shadow:0 4px 20px rgba(0,0,0,.5)}
+.sp-big.pre{font-size:84px;padding-top:16px}
+.sp-big.ev{font-size:44px;white-space:normal;padding-top:20px}
+.sp-wline{font-size:28px;margin-top:8px;color:#e6eaf5;display:flex;align-items:center;justify-content:center;gap:14px;white-space:nowrap;max-width:100%}
+.sp-whtx{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.sp-mid{overflow:hidden}
+.sp-note{font-size:23px;color:#c9d0e2;margin-top:6px}
+.sp-btns{position:absolute;left:0;right:56px;top:368px;padding:10px 12px;display:flex;justify-content:center;gap:18px;flex-wrap:nowrap;overflow:hidden}
+.sp-btn{flex:none;font-size:26px;font-weight:600;padding:14px 28px;border-radius:14px;background:rgba(255,255,255,.08);color:var(--text);white-space:nowrap;transition:transform 140ms ease,background 140ms ease}
+.sp-btn.sel{background:#fff;color:#0b0e14;font-weight:700;transform:scale(1.05);box-shadow:0 10px 28px rgba(0,0,0,.45)}
+.sp-scroll{position:absolute;left:0;right:0;top:0;bottom:0;transition:transform .25s ease-out}
+.sp-more{position:absolute;left:0;right:56px;bottom:72px;text-align:center;font-size:21px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--text);opacity:.85;animation:spnudge 1.8s ease-in-out infinite}
+@keyframes spnudge{0%,100%{transform:translateY(0)}50%{transform:translateY(6px)}}
+.sp-panel.sp-standblk{position:absolute;top:978px;bottom:auto;left:0;right:56px}
+.sp-standcols{display:flex;gap:48px;align-items:flex-start}
+.sp-standcols table.sp-stand{flex:1}
+.sp-pos{display:inline-block;width:38px;color:var(--muted);font-weight:500}
+.sp-panel{position:absolute;top:462px;bottom:128px;border-radius:20px;background:var(--panel);padding:24px 28px;overflow:hidden}
+.sp-box{left:0;width:900px}
+.sp-side2{left:928px;right:56px}
+.sp-cap{font-size:21px;font-weight:700;letter-spacing:.08em;color:var(--muted);text-transform:uppercase;margin:4px 0 10px}
+.sp-cap ~ .sp-cap{margin-top:22px}
+.sp-muted{font-size:26px;color:var(--muted);line-height:1.4}
+.sp-muted b{font-weight:600;margin-right:10px}
+.sp-muted.sp-me{color:var(--text)}
+table.sp-lscore{width:100%;border-collapse:collapse;font-size:27px;font-variant-numeric:tabular-nums}
+table.sp-lscore th{font-size:20px;font-weight:600;color:var(--muted);padding:6px 8px;text-align:center}
+table.sp-lscore td{padding:10px 8px;text-align:center;border-top:1px solid var(--line);color:var(--text)}
+table.sp-lscore th:first-child,table.sp-lscore td:first-child{text-align:left;white-space:nowrap}
+table.sp-lscore td.tot{font-weight:800;font-size:31px}
+.sp-mini{width:30px;height:30px;object-fit:contain;vertical-align:-8px;margin-right:12px}
+.sp-lead{display:flex;align-items:baseline;gap:20px;font-size:25px;margin:8px 0;white-space:nowrap;overflow:hidden}
+.sp-lead span{overflow:hidden;text-overflow:ellipsis}
+.sp-lead b{flex:none;width:118px;color:#fff;display:flex;align-items:center}
+.sp-lead em{font-style:normal;font-weight:800}
+.sp-lead small{color:var(--muted);font-size:20px}
+.sp-chrow{display:flex;align-items:center;gap:16px;padding:10px 12px;border-radius:12px}
+.sp-chrow.sel{background:rgba(91,140,255,.22);box-shadow:inset 0 0 0 3px var(--accent)}
+.sp-chlogo{flex:none;width:96px;height:54px;border-radius:8px;background:rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.sp-chlogo img{max-width:88px;max-height:48px;object-fit:contain}
+.sp-chtx{flex:1;min-width:0}
+.sp-chtx b{display:block;font-size:27px;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.sp-chtx small{display:block;font-size:21px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sp-q{flex:none;font-size:16px;font-weight:700;background:rgba(255,255,255,.1);padding:3px 9px;border-radius:6px}
+table.sp-stand{width:100%;border-collapse:collapse;font-size:25px;font-variant-numeric:tabular-nums}
+table.sp-stand th{font-size:19px;color:var(--muted);font-weight:600;text-align:right;padding:2px 8px}
+table.sp-stand td{padding:4px 8px;text-align:right;border-top:1px solid var(--line);color:var(--text)}
+table.sp-stand th:first-child,table.sp-stand td:first-child{text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:330px}
+table.sp-stand tr.me td{color:#fff;font-weight:800;background:rgba(255,255,255,.07)}
+table.sp-stand tr.gap td{border-top:2px dashed var(--line)}
+/* The score bar while watching (sportslive.js) */
+.sp-bug{position:fixed;top:40px;right:56px;z-index:30;border-radius:14px;overflow:hidden;background:rgba(8,10,18,.86);box-shadow:0 8px 28px rgba(0,0,0,.5);pointer-events:none}
+.sp-btop{display:flex;align-items:stretch}
+.sp-bt{display:flex;align-items:center;gap:10px;padding:10px 16px;font-size:24px;font-weight:600;color:#fff}
+.sp-bt img{width:36px;height:36px;object-fit:contain}
+.sp-bt b{font-size:32px;font-weight:800;font-variant-numeric:tabular-nums;margin-left:4px}
+.sp-bclock{display:flex;flex-direction:column;align-items:center;justify-content:center;padding:6px 16px;background:rgba(255,255,255,.08);line-height:1.15;min-width:90px}
+.sp-bclock b{font-size:21px;color:#fff}
+.sp-bclock small{font-size:18px;color:#c5cbe0;font-variant-numeric:tabular-nums}
+.sp-bclock.live b{color:#ff8a8d}
+.sp-bline{font-size:19px;color:#d6dbea;padding:7px 16px;border-top:1px solid rgba(255,255,255,.08);white-space:pre}
+.sp-bline i{font-style:normal;font-weight:800;font-size:15px;letter-spacing:.06em;color:var(--accent2);margin-right:12px}
+body:not(.full) .sp-bug,body.mv-open .sp-bug{display:none}
+.sp-bug.at-tl{left:56px;right:auto}
+.sp-bug.at-bl{left:56px;right:auto;top:auto;bottom:48px}
+.sp-bug.at-br{top:auto;bottom:48px}
+/* Multiview's channel picker: a small guide over the boxes (multiview.js pick) */
+.mv-guide{position:absolute;right:0;top:0;bottom:0;width:1240px;background:rgba(9,12,22,.94);box-shadow:-20px 0 40px rgba(0,0,0,.5);z-index:3}
+.mv-g-title{position:absolute;left:40px;top:30px;font-size:32px;font-weight:700;color:#fff}
+.mv-g-groups{position:absolute;left:24px;top:96px;width:330px;bottom:80px;overflow:hidden;opacity:.7}
+.mv-g-groups.on{opacity:1}
+.mv-g-group{font-size:24px;color:#cfd3dc;padding:13px 16px;border-radius:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mv-g-group.sel{background:rgba(255,255,255,.12);color:#fff}
+.mv-g-groups.on .mv-g-group.sel{background:var(--accent,#3ea6ff);color:#fff}
+.mv-g-chans{position:absolute;left:376px;right:28px;top:96px;bottom:80px;overflow:hidden;opacity:.75}
+.mv-g-chans.on{opacity:1}
+.mv-g-row{display:flex;align-items:center;gap:20px;height:100px;padding:0 16px;border-radius:12px}
+.mv-g-row.sel{background:rgba(255,255,255,.1)}
+.mv-g-chans.on .mv-g-row.sel{background:rgba(62,166,255,.28);box-shadow:inset 0 0 0 3px var(--accent,#3ea6ff)}
+.mv-g-row.shown{opacity:.55}
+.mv-g-logo{flex:none;width:120px;height:68px;border-radius:8px;background:rgba(255,255,255,.06);display:flex;align-items:center;justify-content:center;overflow:hidden}
+.mv-g-logo img{max-width:108px;max-height:60px;object-fit:contain}
+.mv-g-text{flex:1;min-width:0}
+.mv-g-name{font-size:24px;font-weight:600;color:#fff;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.mv-g-now{font-size:21px;color:#dfe3ea;margin-top:3px;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.mv-g-next{font-size:18px;color:#8f98aa;margin-top:3px;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.mv-g-bar{height:4px;border-radius:2px;background:rgba(255,255,255,.15);margin-top:6px;width:60%}
+.mv-g-bar i{display:block;height:100%;border-radius:2px;background:var(--accent,#3ea6ff)}
+.mv-g-empty{font-size:24px;color:#9aa3b5;padding:20px}
+.mv-g-pos{position:absolute;right:10px;bottom:-34px;font-size:18px;color:#8f98aa}
+.mv-g-hints{position:absolute;left:40px;bottom:24px;font-size:21px;color:#aeb5c3;white-space:pre}
+.mv-hints .mv-k.blue::before{content:'';display:inline-block;width:16px;height:16px;border-radius:50%;margin-right:10px;vertical-align:-1px;background:#3d79d6}
+/* Audio sync (avsync.js): along the bottom, over the picture, so the lips stay in sight. */
+.avsync{position:fixed;left:50%;bottom:60px;transform:translateX(-50%);width:1200px;z-index:30;padding:26px 40px 22px;border-radius:22px;background:rgba(12,14,18,.9);color:#fff;box-shadow:0 12px 36px rgba(0,0,0,.6);text-align:center}
+.avs-title{font-size:24px;font-weight:600;color:#bbb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.avs-val{font-size:46px;font-weight:800;margin:6px 0 14px}
+.avs-bar{display:flex;align-items:center;gap:18px;font-size:22px;color:#aaa}
+.avs-track{position:relative;flex:1;height:10px;border-radius:5px;background:rgba(255,255,255,.18)}
+.avs-zero{position:absolute;left:50%;top:-8px;width:2px;height:26px;background:rgba(255,255,255,.55)}
+.avs-dot{position:absolute;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;border-radius:50%;background:var(--accent);box-shadow:0 0 0 4px rgba(0,0,0,.4);transition:left .15s}
+.avs-how{font-size:22px;line-height:1.4;margin-top:18px;color:#ddd}
+.avs-keys{font-size:20px;margin-top:10px;color:#9aa;white-space:pre}
+.avs-note{font-size:20px;min-height:26px;margin-top:8px;color:var(--accent)}
+/* Logo library style's preview (settings.js logoPreview): each style's logos on the guide's own background. */
+.logo-prev{margin-top:12px;display:flex;flex-direction:column;gap:4px}
+.lp-line{padding:4px 10px 6px;border-radius:10px;background:var(--panel, rgba(0,0,0,.35));border:2px solid transparent}
+.lp-line.on{border-color:var(--accent)}
+.lp-name{font-size:16px;font-weight:600;color:var(--muted);margin-bottom:2px}
+.lp-line.on .lp-name{color:var(--text, #fff)}
+.lp-strip{display:flex;gap:10px;align-items:center;height:34px;overflow:hidden}
+.lp-strip img{height:30px;width:62px;flex:none;object-fit:contain}
+.lp-none{color:var(--muted)}
+
+/* Profiles (profiles.js): Who's watching, full screen, and the profile at the top of the menu. */
+.who-screen{position:absolute;top:0;left:0;width:1920px;height:1080px;z-index:60;background:var(--ink);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:64px}
+/* A PIN asked from Who's watching comes over it (profiles.js pick). */
+body.who-pin .modal{z-index:70}
+.who-title{margin:0;font-size:64px;font-weight:800;color:var(--text)}
+.who-row{display:flex;gap:56px;justify-content:center}
+.who-one{display:flex;flex-direction:column;align-items:center;gap:18px;width:220px;opacity:.7;transition:opacity .15s,transform .15s}
+.who-one.sel{opacity:1;transform:scale(1.08)}
+.who-face{width:200px;height:200px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:96px;font-weight:800;color:#fff;border:6px solid transparent;box-sizing:border-box;text-shadow:0 2px 10px rgba(0,0,0,.35)}
+.who-one.sel .who-face{border-color:var(--text)}
+.who-name{font-size:34px;font-weight:700;color:var(--text);text-align:center;max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.who-kids{padding:4px 14px;border-radius:999px;background:var(--raised);color:var(--muted);font-size:22px;font-weight:700}
+.who-hint{font-size:26px;color:var(--muted);white-space:pre}
+.tab .who-mini{display:flex;align-items:center;justify-content:center;border-radius:50%;color:#fff;font-weight:800;font-size:22px;line-height:1}
+/* The card picker over the screen (addpick.js): Settings > Servers and storage > Add, and Jellyfin's servers found. */
+.addpick{position:absolute;top:0;right:0;bottom:0;left:0;z-index:31;background:radial-gradient(ellipse at center,rgba(7,9,18,.7),rgba(7,9,18,.9));display:flex;align-items:center;justify-content:center}
+.ap-box{width:1520px;max-width:88%;box-sizing:border-box;padding:44px 50px 36px;border-radius:30px;background:var(--panel);border:2px solid var(--line)}
+.ap-title{font-size:40px;font-weight:800}
+.ap-sub{font-size:23px;color:var(--muted);margin-top:8px}
+.ap-head{font-size:18px;font-weight:800;letter-spacing:2.4px;text-transform:uppercase;color:var(--accent);margin:30px 0 4px}
+.ap-row{display:flex;flex-wrap:wrap;margin:0 -9px}
+.ap-card{box-sizing:border-box;margin:9px;min-height:150px;padding:20px 24px;border-radius:22px;background:var(--raised);border:3px solid transparent;display:flex;flex-direction:column;justify-content:flex-start;cursor:pointer}
+.ap-c1{width:calc(100% - 18px);min-height:96px}.ap-c2{width:calc(50% - 18px)}.ap-c3{width:calc(33.333% - 18px)}.ap-c4{width:calc(25% - 18px)}
+.ap-card.focus{border-color:#fff;background:var(--accent-text,#16244a);background:rgba(91,140,255,.2);box-shadow:0 0 0 6px rgba(91,140,255,.25)}
+.ap-top{display:flex;align-items:center}
+.ap-mark{width:52px;height:52px;flex-shrink:0;margin-right:14px;border-radius:14px;color:#0b0e1a;font-size:26px;font-weight:900;display:flex;align-items:center;justify-content:center;background:var(--accent)}
+.ap-top b{font-size:28px;font-weight:800;line-height:1.15}
+.ap-line{font-size:21px;color:var(--text);opacity:.85;line-height:1.35;margin-top:8px}
+.ap-how{font-style:normal;font-size:19px;color:var(--accent);margin-top:6px}
+.ap-foot{font-size:22px;color:var(--muted);margin-top:24px;white-space:pre-wrap}
+
+/* Channels screen with the groups as a bar over the channels (Settings > Appearance > Channels screen layout,
+   discussion #250): no group column, so the channel list is wider with larger rows (views.js sets its rowH to
+   match --row) and the preview grows with the info column.  The bar: the group in the accent, its neighbours dim
+   either side, ◀ ▶ step through them.  The channels take 40% and the preview side 60% (discussion #250: a bigger
+   picture on a TV under 32 inches); the preview is 16:9 across the info column. */
+.group-bar{display:none}
+#viewLive.bar .col.groups,#viewLive.bar #chanTitle{display:none}
+#viewLive.bar .col.channels{width:672px}
+#viewLive.bar .preview-slot{height:567px}
+#viewLive.bar .group-bar{display:flex;align-items:center;gap:14px;height:60px;margin-bottom:10px;flex:none;font-size:24px;white-space:nowrap}
+#viewLive.bar .gb-prev,#viewLive.bar .gb-next{flex:1;min-width:0;display:flex;align-items:center;gap:12px;color:var(--muted);cursor:pointer}
+#viewLive.bar .gb-next{justify-content:flex-end}
+#viewLive.bar .gb-prev span,#viewLive.bar .gb-next span{overflow:hidden;text-overflow:ellipsis}
+#viewLive.bar .group-bar i{font-style:normal;font-size:34px;line-height:1;color:var(--text);flex:none}
+#viewLive.bar .gb-cur{flex:none;max-width:520px;display:flex;align-items:baseline;gap:12px;padding:8px 24px;border-radius:30px;background:var(--accent);color:var(--on-accent)}
+#viewLive.bar .gb-cur b{overflow:hidden;text-overflow:ellipsis;font-weight:700}
+#viewLive.bar .gb-cur small{font-size:20px;color:var(--on-accent-dim);flex:none}
+#viewLive.bar #chanList{--row:84px}
+#viewLive.bar .row .name{font-size:30px}
+#viewLive.bar .row .sub{font-size:23px}
+#viewLive.bar .row .logo{width:100px;height:60px}
+#viewLive.bar .row .num{width:72px}
+body.ts-l #viewLive.bar .row .name{font-size:32px}
+body.ts-s #viewLive.bar .row .name{font-size:25px}
+/* Ticking channels to show (the list's own title says how many): the title instead of the bar. */
+#viewLive.bar.vis-edit #chanTitle{display:block}
+#viewLive.bar.vis-edit .group-bar{display:none}
+/* The first screen with no playlist (welcome.js): the language, then four big choices and a note, all on one screen. */
+.welcome-list{margin-top:20px;width:1300px}
+.welcome-opt{padding:16px 30px;margin:0 0 12px;border-radius:18px;background:var(--panel);border:3px solid transparent;cursor:pointer}
+.welcome-opt.star{border-color:var(--line)}
+.welcome-opt.focus{background:var(--raised);border-color:var(--accent)}
+.welcome-t{font-size:32px;font-weight:700}
+.welcome-s{color:var(--muted);font-size:22px;margin-top:4px}
+.welcome-note{color:var(--muted);font-size:22px;margin:14px 0 0;width:1300px}
+.welcome-opt.focus .welcome-s{color:var(--text)}
+/* Picture in picture on an Android box (boxapp.js): only the picture in the small window, no screens, menus or toasts. */
+body.box-pip>*:not(#stage){display:none!important}
+body.box-pip #stage .vid-error{display:none}

@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The languages TiviBro has (I18n.kt), from i18n/langs.json by scripts/i18n-langs.js: Android 13 and later list
+     them under the app's own language in the phone's settings. -->
+<locale-config xmlns:android="http://schemas.android.com/apk/res/android">
+    <locale android:name="en" />
+    <locale android:name="es" />
+    <locale android:name="es-ES" />
+    <locale android:name="fr" />
+    <locale android:name="pt-BR" />
+    <locale android:name="pt-PT" />
+    <locale android:name="ru" />
+    <locale android:name="de" />
+    <locale android:name="it" />
+    <locale android:name="tr" />
+    <locale android:name="pl" />
+    <locale android:name="nl" />
+    <locale android:name="ar" />
+    <locale android:name="hi" />
+    <locale android:name="hr" />
+    <locale android:name="uk" />
+</locale-config>

@@ -1,0 +1,162 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Updating the app in place (update/Updater.kt): Android still asks the user, and the setting
+         "Install unknown apps" has to be on for TiviBro. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- Turning the TV on over Bluetooth (ble/BleWaker.kt), as LG's ThinQ app does: the phone advertises LG's
+         wake packet and, on Android 12 and later, listens for the TV's own advertisement to see it come on
+         (ble/BleWatcher.kt; never for location, and it never connects).  Android 12 and later ask for Nearby
+         devices the first time Turn on is used; up to Android 11 these two are granted at install (and the
+         phone doesn't listen, which would need the location permission). -->
+    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
+    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" android:usesPermissionFlags="neverForLocation" />
+    <uses-feature android:name="android.hardware.bluetooth_le" android:required="false" />
+    <!-- Reminders on the phone (notify/PhoneReminders.kt): Android 13 and later ask once; the alarms are set again
+         after the phone restarts. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Paired TVs (with their keys) stay on this phone: no cloud backup, no device-to-device transfer. -->
+    <application
+        android:label="@string/app_name"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:localeConfig="@xml/locales_config"
+        android:theme="@style/Theme.TiviBro"
+        android:supportsRtl="true">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- The TV's QR code is a tivibro.app/pair link: scanned with the camera, it opens the app straight
+                 away (verified with tivibro.app/.well-known/assetlinks.json).  tivibro.app/dropbox is where
+                 Dropbox sends the phone back after signing in (Settings > My media > Add media > Dropbox). -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="tivibro.app" android:path="/pair" />
+                <data android:scheme="https" android:host="tivibro.app" android:path="/dropbox" />
+            </intent-filter>
+            <!-- A provider's link shared to TiviBro (Share, then TiviBro): added on a paired TV. -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+            <!-- The button on tivibro.app/pair, for phones where the link opened the browser. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tivibro" android:host="pair" />
+            </intent-filter>
+            <!-- The button on tivibro.app/dropbox, for phones where Dropbox's return opened the browser. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="tivibro" android:host="dropbox" />
+            </intent-filter>
+        </activity>
+
+        <!-- Which TV a widget is for: when it's added, and from its settings (widget/WidgetPickActivity.kt). -->
+        <activity
+            android:name=".widget.WidgetPickActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@style/Theme.TiviBro.Pick">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- The outcome of an update in place, sent by PackageInstaller through the app's own PendingIntent. -->
+        <receiver
+            android:name=".update.UpdateReceiver"
+            android:exported="false" />
+
+        <!-- Reminders on the phone: the alarm that shows one, and its Watch on TV (notify/ReminderReceiver.kt). -->
+        <receiver
+            android:name=".notify.ReminderReceiver"
+            android:exported="false" />
+        <!-- After a restart or an update of the app, Android has forgotten the alarms: set again. -->
+        <receiver
+            android:name=".notify.ReminderBoot"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- The widgets' button taps (widget/WidgetTaps.kt): not exported, so only the widgets' own buttons reach it. -->
+        <receiver
+            android:name=".widget.WidgetTaps"
+            android:exported="false" />
+        <!-- The Sports widget's minute while a game is live (widget/LiveTick.kt): its own alarm, not exported. -->
+        <receiver
+            android:name=".widget.LiveTick"
+            android:exported="false" />
+        <!-- The Sports widget's team logos, read by the launcher by address (widget/LogoProvider.kt): read-only,
+             public ESPN logos only. -->
+        <provider
+            android:name=".widget.LogoProvider"
+            android:authorities="${applicationId}.logos"
+            android:exported="true" />
+        <!-- The Sports widget (widget/SportsWidget.kt) and the service that gives it its rows. -->
+        <receiver
+            android:name=".widget.SportsWidget"
+            android:label="@string/widget_sports_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_sports_info" />
+        </receiver>
+        <!-- The Remote widget (widget/RemoteWidget.kt). -->
+        <receiver
+            android:name=".widget.RemoteWidget"
+            android:label="@string/widget_remote_name"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_remote_info" />
+        </receiver>
+        <service
+            android:name=".widget.SportsWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <service
+            android:name=".tile.TvTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_tile"
+            android:label="TiviBro"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

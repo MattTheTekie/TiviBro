@@ -1,0 +1,27 @@
+{
+  "id": "app.tivibro.tv",
+  "version": "0.6.0",
+  "vendor": "OhMyBahGosh",
+  "type": "web",
+  "main": "index.html",
+  "title": "TiviBro",
+  "icon": "img/icon.png",
+  "largeIcon": "img/largeIcon.png",
+  "bgColor": "#000000",
+  "resolution": "1920x1080",
+  "disableBackHistoryAPI": true,
+  "handlesRelaunch": true,
+  "transparent": false,
+  "requiredMemory": 220,
+  "splashBackground": "img/splash.png",
+  "requiredACG": [
+    "systemconfig.query",
+    "activity.operation",
+    "application.launcher",
+    "application.query",
+    "notification.operation",
+    "settings.read",
+    "media"
+  ],
+  "deeplinkingParams": "{\"contentTarget\":\"$CONTENTID\"}"
+}

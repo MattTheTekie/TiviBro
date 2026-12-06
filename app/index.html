@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, initial-scale=1">
+<title>TiviBro</title>
+<link rel="stylesheet" href="css/app.css">
+<link rel="stylesheet" href="css/nogap.css">
+<script src="js/compat.js"></script>
+<script src="js/platform.js"></script>
+</head>
+<body>
+<!-- One persistent <video>.  It is moved between the preview slot and fullscreen
+     with a class change only, so switching views never re-creates the decoder. -->
+<div id="stage" class="stage preview">
+  <video id="video" playsinline muted></video>
+  <div id="spinner" class="spinner hidden"><i></i><span id="spinnerText">Buffering</span></div>
+  <div id="vidError" class="vid-error hidden"></div>
+</div>
+
+<!-- Side menu: icons only while browsing, labels when opened (◀ from the first column), hidden in the guide grid. -->
+<nav id="sidenav" class="sidenav">
+  <div class="brand"><img class="mark" src="img/mark.png" alt=""><span class="lbl">TiviBro</span></div>
+  <div class="tabs"></div>
+</nav>
+<span id="clock" class="clock"></span>
+<div id="app">
+
+  <!-- LIVE: groups | channels | preview.  With Settings > Appearance > Channels screen layout on "bar" (#viewLive.bar)
+       the group column goes and #groupBar over the channels names the group and its neighbours (views.js drawBar). -->
+  <section id="viewLive" class="view">
+    <div class="col groups"><div class="col-title">Groups</div><div id="groupList" class="vlist"></div></div>
+    <div class="col channels">
+      <div id="groupBar" class="group-bar"><span class="gb-prev"><i>‹</i><span></span></span><span class="gb-cur"><b></b><small></small></span><span class="gb-next"><span></span><i>›</i></span></div>
+      <div class="col-title" id="chanTitle">Channels</div><div id="chanList" class="vlist"></div>
+    </div>
+    <div class="col info">
+      <div id="previewSlot" class="preview-slot"></div>
+      <div id="infoNow" class="info-now"></div>
+      <div id="infoNext" class="info-next"></div>
+    </div>
+  </section>
+
+  <!-- GUIDE -->
+  <!-- GUIDE (home): preview top left, programme details top right, groups panel over the left of the grid -->
+  <section id="viewGuide" class="view hidden">
+    <div class="guide-top">
+      <div id="guidePreview" class="guide-preview"><span>OK on a channel plays it here.<br>OK again for fullscreen.</span></div>
+      <div id="guideDetail" class="guide-detail"></div>
+    </div>
+    <div class="guide-head"><div class="guide-group" id="guideGroup"></div><div id="guideTimes" class="guide-times"></div></div>
+    <div class="guide-wrap">
+      <div id="guideBody" class="guide-body"></div>
+      <div id="guideGroups" class="guide-groups"><div class="col-title">Groups</div><div id="guideGroupList" class="vlist"></div></div>
+    </div>
+  </section>
+
+  <!-- MOVIES / SHOWS -->
+  <section id="viewVod" class="view hidden">
+    <div class="col groups"><div class="col-title">Categories</div><div id="vodCats" class="vlist"></div></div>
+    <div class="col channels"><div class="col-title" id="vodTitle">Movies</div><div id="vodItems" class="vlist vod-items"></div></div>
+    <div class="col info"><div id="vodInfo" class="vod-info"></div></div>
+  </section>
+
+  <!-- MY MEDIA -->
+  <section id="viewMedia" class="view media-home hidden">
+    <div id="mediaInfo" class="media-hero" aria-live="polite"></div>
+    <div id="mediaItems" class="media-shelves"><div id="mediaShelfStage" class="media-shelf-stage"></div></div>
+  </section>
+
+  <!-- PLEX (plexview.js) -->
+  <section id="viewPlex" class="view media-home plex hidden"></section>
+  <!-- JELLYFIN (the Plex screens made again with Jellyfin's kit, plexkit.js) -->
+  <section id="viewJellyfin" class="view media-home plex hidden"></section>
+
+  <!-- MOVIES ON NOW (onnow.js) -->
+  <section id="viewOnnow" class="view onnow hidden"></section>
+  <section id="viewSports" class="view sports hidden"></section>
+
+  <!-- RECORDINGS (recordings.js) -->
+  <section id="viewRecordings" class="view recs hidden"></section>
+
+  <!-- SEARCH -->
+  <section id="viewSearch" class="view hidden"></section>
+
+  <!-- SETTINGS -->
+  <section id="viewSettings" class="view hidden">
+    <div id="setNav" class="set-nav"></div>
+    <!-- The channel playing keeps playing here, at the top right, above the help panel or beside the home (views.js pip) -->
+    <div id="setNow" class="set-now"><div id="setPreview" class="set-preview"></div><div class="set-now-info" data-raw></div></div>
+    <div class="set-main">
+      <div id="setBody" class="set-body"></div>
+      <div id="setHelp" class="set-help" aria-live="polite"></div>
+    </div>
+  </section>
+
+  <footer class="hints" id="hints"></footer>
+</div>
+
+<!-- Channel list over fullscreen video -->
+<div id="overlay" class="overlay hidden"><div id="ovTitle" class="ov-title"></div><div id="ovList" class="vlist"></div></div>
+<!-- Quick panel in fullscreen (OK): actions and recent channels, like TiviMate -->
+<div id="qpanel" class="qpanel hidden"></div>
+
+<!-- Fullscreen OSD -->
+<div id="osd" class="osd hidden">
+  <img id="osdPoster" class="osd-poster" alt="">
+  <div class="osd-top"><img id="osdChLogo" class="osd-chlogo hidden" alt=""><span id="osdNum" class="osd-num"></span><span id="osdName" class="osd-name"></span><span id="osdGroup" class="osd-group"></span></div>
+  <div class="osd-prog"><div id="osdNow" class="osd-now"></div><div class="bar"><i id="osdBar"></i></div><div id="osdNext" class="osd-next"></div></div>
+  <div id="osdMore" class="osd-more"></div>
+  <div id="osdKeys" class="osd-keys"></div>
+</div>
+<div id="meter" class="meter hidden"><span class="meter-buf"><span class="meter-label">Buffer</span><span class="meter-track"><span id="meterSecs" class="meter-secs"></span><i id="meterFill"><span id="meterSecsIn" class="meter-secs"></span></i></span><span id="meterMost" class="meter-most"></span></span><span id="meterRes" class="meter-res"></span><span id="meterRate" class="meter-rate"></span></div>
+<div id="zapNum" class="zapnum hidden"></div>
+
+<!-- Setup -->
+<section id="viewSetup" class="setup hidden"></section>
+
+<!-- Modal menu / dialogs -->
+<div id="modal" class="modal hidden"><div class="modal-box"><div id="modalTitle" class="modal-title"></div><div id="modalBody" class="modal-body"></div></div></div>
+<div id="toast" class="toast hidden"></div>
+<div id="epgProg" class="epgprog hidden"></div>
+
+<script src="vendor/hls.min.js"></script>
+<script src="vendor/mpegts.js"></script>
+<script src="vendor/qrcode.js"></script>
+<script src="js/i18n.js"></script>
+<!-- langs:begin: the dictionaries, from i18n/langs.json (scripts/i18n-langs.js) -->
+<script src="js/lang/keys.js"></script>
+<script>I18n.boot({ 'es': 'js/lang/es.js', 'es-ES': 'js/lang/es-ES.js', 'fr': 'js/lang/fr.js', 'pt-BR': 'js/lang/pt-BR.js', 'pt-PT': 'js/lang/pt-PT.js', 'ru': 'js/lang/ru.js', 'de': 'js/lang/de.js', 'it': 'js/lang/it.js', 'tr': 'js/lang/tr.js', 'pl': 'js/lang/pl.js', 'nl': 'js/lang/nl.js', 'ar': 'js/lang/ar.js', 'hi': 'js/lang/hi.js', 'hr': 'js/lang/hr.js', 'uk': 'js/lang/uk.js' });</script>
+<!-- langs:end -->
+<script src="js/util.js"></script>
+<script src="js/log.js"></script>
+<script src="js/net.js"></script>
+<script src="js/keymap.js"></script>
+<script src="js/store.js"></script>
+<script src="js/names.js"></script>
+<script src="js/links.js"></script>
+<script src="js/tidy.js"></script>
+<script src="js/events.js"></script>
+<script src="js/plshape.js"></script>
+<script src="js/source.js"></script>
+<script src="js/provstatus.js"></script>
+<script src="js/filter.js"></script>
+<script src="js/library.js"></script>
+<script src="js/teams.js"></script>
+<script src="js/parental.js"></script>
+<script src="js/profiles.js"></script>
+<script src="js/pubepg.js"></script>
+<script src="js/epg.js"></script>
+<script src="js/logos.js"></script>
+<script src="js/caps.js"></script>
+<script src="js/convert.js"></script>
+<script src="js/subplace.js"></script>
+<script src="js/pgs.js"></script>
+<script src="js/embedsubs.js"></script>
+<script src="js/mkvsubs.js"></script>
+<script src="js/mp4subs.js"></script>
+<script src="js/captions.js"></script>
+<script src="js/playmemo.js"></script>
+<script src="js/avsync.js"></script>
+<script src="js/dialog.js"></script>
+<script src="js/boxvideo.js"></script>
+<script src="js/player.js"></script>
+<script src="js/deadlist.js"></script>
+<script src="js/awake.js"></script>
+<script src="js/vlist.js"></script>
+<script src="js/burnin.js"></script>
+<script src="js/saverfx.js"></script>
+<script src="js/saver.js"></script>
+<script src="js/memwatch.js"></script>
+<script src="js/activity.js"></script>
+<script src="js/seekprev.js"></script>
+<script src="js/multiview.js"></script>
+<script src="js/skipper.js"></script>
+<script src="js/upnext.js"></script>
+<script src="js/ui.js"></script>
+<script src="js/views.js"></script>
+<script src="js/search.js"></script>
+<script src="js/watch.js"></script>
+<script src="js/remind.js"></script>
+<script src="js/launch.js"></script>
+<script src="js/record.js"></script>
+<script src="js/recordings.js"></script>
+<script src="js/recrules.js"></script>
+<script src="js/boxapp.js"></script>
+<script src="js/vodview.js"></script>
+<script src="js/subs.js"></script>
+<script src="js/arrange.js"></script>
+<script src="js/vod.js"></script>
+<script src="js/artfill.js"></script>
+<script src="js/vodhome.js"></script>
+<script src="js/mediastore.js"></script>
+<script src="js/media.js"></script>
+<script src="js/trakt.js"></script>
+<script src="js/plex.js"></script>
+<script src="js/jellyfin.js"></script>
+<script src="js/plexkit.js"></script>
+<script src="js/plexart.js"></script>
+<script src="js/plexview.js"></script>
+<script src="js/plexshelf.js"></script>
+<script src="js/plexpage.js"></script>
+<script src="js/plextop.js"></script>
+<script src="js/plexphone.js"></script>
+<script src="js/mediaphone.js"></script>
+<script src="js/media-series.js"></script>
+<script src="js/media-showpage.js"></script>
+<script src="js/media-moviepage.js"></script>
+<script src="js/media-grid.js"></script>
+<script src="js/movies.js"></script>
+<script src="js/series.js"></script>
+<script src="js/onnow.js"></script>
+<script src="js/sports.js"></script>
+<script src="js/sportshub.js"></script>
+<script src="js/sportslive.js"></script>
+<script src="js/webedit.js"></script>
+<script src="js/phone.js"></script>
+<script src="js/welcome.js"></script>
+<script src="js/setsnap.js"></script>
+<script src="js/update.js"></script>
+<script src="js/recover.js"></script>
+<script src="js/subwarn.js"></script>
+<script src="js/addpick.js"></script>
+<script src="js/settings.js"></script>
+<script src="js/diag.js"></script>
+<script src="js/reports.js"></script>
+<script src="js/tour.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

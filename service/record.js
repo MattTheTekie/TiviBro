@@ -1,0 +1,1041 @@
+/* Recording live channels to a USB drive (the recording plan, discussion #94).
+   The helper does it, not the app: it reads the channel through its own relay (the same address the player uses,
+   so the playlist's User-Agent, headers and a Stalker portal's links all apply) and writes what arrives straight
+   to a file, without decoding.  A few MB of memory and almost no CPU, and it carries on with TiviBro closed or in
+   another app, as long as the TV is on and the helper runs (webOS wakes it every 5 minutes).
+
+   - MPEG-TS: the bytes as they come, into "<title> <date>.ts".  A dropped connection is asked for again and the
+     recording carries on in the same file.  A file stops at 3.9 GB and the next part starts (FAT32 drives).
+   - HLS: its playlist is followed (the best quality of a master playlist), and each new piece is added to the
+     file in order: .ts pieces as one .ts, fMP4 pieces after their init segment as one .mp4.  Encrypted
+     playlists are refused (not yet).
+   Drives: what webOS mounted under /tmp/usb/<disk>/<partition> (gid 5000, group-writable).  The helper runs in
+   webOS's developer-mode jail, and that jail leaves USB drives out (its "mountusbdir" line is commented out in
+   /etc/jail_native_devmode.conf; entering the jail's mount namespace from outside fails too), so the helper sees no
+   drive.  On a rooted TV the recording agent does the work instead: this same file run as root outside the jail
+   (record-agent.js), started through the Homebrew Channel's root exec, on 127.0.0.1:47820.  The helper hands it
+   every /record/ request.  Without root, recording to USB isn't possible from a developer-mode app.  TV storage is
+   never used: about 1 GB free, 15 to 30 minutes of HD, and it is webOS's too.
+   The list of recordings (scheduled, recording, done, failed) is kept in the helper's storage (storage.js).
+
+   Routes (on the relay, with TiviBro's secret like /kv/):
+     GET  /record/drives                      -> { drives: [{ dir, name, freeMB }] }
+     GET  /record/list                        -> { recs: [...], drive, drives (when more than one), pick }
+     POST /record/drive    { name }   the USB partition to use ('' for the first)
+     POST /record/start    { url, title, channel, end, drive? }        -> { id }   (now, until end)
+     POST /record/schedule { url, title, channel, start, end, drive? } -> { id }
+     POST /record/stop     { id }    (a scheduled one is cancelled)
+     POST /record/delete   { id }    (its files too)
+     POST /record/convert  { id }    (to one .mp4, or .mkv, with the details inside; progress in its conv)
+     GET  /record/file/<id>[?part=n]  the recording, with Range, for the player
+     /record/ts/...                           live pause (timeshift.js)
+   Plain ES5 and callbacks for Node 0.12 (webOS 4). */
+'use strict';
+var Dav = require('./recdav'), Rsmb = require('./recsmb');
+var http = require('http'), cp = require('child_process'), fs = require('fs'), path = require('path'), URL_ = require('url'), TS = require('./timeshift'), Feed = require('./feed');
+
+var ROOTS = process.env.TIVIBRO_USB_DIR ? [process.env.TIVIBRO_USB_DIR] : ['/tmp/usb'];
+var AGENT = process.env.TIVIBRO_REC_AGENT === '1', AGENT_PORT = +(process.env.TIVIBRO_REC_AGENT_PORT || 47820);
+var agentNoUntil = 0, lcall = null, agentSaid = '', agentStarting = null, agentCtl = '';
+function setCall(f) { lcall = f; }
+/* The agent's secret: kept in the helper's storage, so an agent still running from an earlier helper is the same. */
+function agentKey() {
+  if (agentCtl) return agentCtl;
+  var f = ''; try { f = path.join(require('./storage').sub('rec'), 'agent.key'); agentCtl = fs.readFileSync(f, 'utf8').trim(); } catch (e) {}
+  if (!/^[0-9a-f]{32}$/.test(agentCtl)) { agentCtl = require('crypto').randomBytes(16).toString('hex'); try { fs.writeFileSync(f, agentCtl); } catch (e) {} }
+  return agentCtl;
+}
+var FOLDER = 'TiviBro Recordings', PART_MAX = +(process.env.TIVIBRO_REC_PART_MAX || 3900 * 1024 * 1024);
+var TICK_MS = +(process.env.TIVIBRO_REC_TICK_MS || 15000), BODY_MAX = 64 * 1024;
+// On a WebDAV share a part is one upload: a new one every 10 minutes, so a dropped connection loses little.
+var DAV_PART_MS = +(process.env.TIVIBRO_REC_DAV_PART_MS || 600000);
+// How far behind the writing a growing part on a Windows share is offered to the player (see serveFile).
+var SMB_BEHIND = +(process.env.TIVIBRO_REC_SMB_BEHIND || 2 * 1024 * 1024);
+
+var state = null, run = {}, logf = function () {}, timer = null, listFile = '';
+
+function send(res, ALLOW, code, obj) {
+  var h = { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' };
+  for (var k in ALLOW) h[k] = ALLOW[k];
+  res.writeHead(code, h); res.end(JSON.stringify(obj));
+}
+function note(lv, event, more) { var o = { lv: lv, event: event }; for (var k in more || {}) o[k] = more[k]; logf(o); }
+
+/* ---------- the list ---------- */
+function load() {
+  if (state) return state;
+  state = { recs: [] };
+  if (process.env.TIVIBRO_REC_LIST) listFile = process.env.TIVIBRO_REC_LIST;          // the agent: never the helper's storage (root would lock the helper out of it)
+  else { try { listFile = path.join(require('./storage').sub('rec'), 'recordings.json'); } catch (e) { listFile = ''; } }
+  try { var j = JSON.parse(fs.readFileSync(listFile, 'utf8')); if (j && Array.isArray(j.recs)) state = j; } catch (e) {}
+  // Recording when the helper stopped (webOS closed it, the TV turned off): carries on if its time isn't over.
+  state.recs.forEach(function (r) {
+    if (r.status === 'recording') r.status = r.end > Date.now() ? 'scheduled' : 'done';
+    r.uploading = false; r.tidying = false;
+    // Converting when it stopped: the half-made file goes, the recording is as it was.
+    if (r.conv && r.conv.running) { try { if (r.conv.tmp) fs.unlinkSync(r.conv.tmp); } catch (e) {} r.conv = { error: 'stopped before it finished (the TV turned off?)', at: Date.now() }; }
+  });
+  return state;
+}
+var saveTimer = null;
+function save() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(function () {
+    if (!listFile) return;
+    // 0600: a share's login is in it.
+    fs.writeFile(listFile + '.tmp', JSON.stringify(state), { mode: 384 }, function (e) { if (!e) { try { fs.chmodSync(listFile + '.tmp', 384); } catch (x) {} fs.rename(listFile + '.tmp', listFile, function () {}); } });
+    needed();
+  }, 300);
+}
+/* The agent says until when it's needed (the end of the last recording scheduled or running), in a small file the
+   helper can read (TIVIBRO_REC_NEEDED, in the helper's storage): the helper starts it again if it stopped (a crash,
+   webOS ending it) while a recording is still due.  Readable by everyone, so root's file doesn't lock the helper out. */
+function needed() {
+  var f = process.env.TIVIBRO_REC_NEEDED; if (!AGENT || !f) return;
+  var until = 0; (state && state.recs || []).forEach(function (r) { if ((r.status === 'scheduled' || r.status === 'recording') && r.end > until) until = r.end; });
+  try { fs.writeFileSync(f, JSON.stringify({ until: until, at: Date.now() })); fs.chmodSync(f, 420); } catch (e) {}
+}
+// The end of the last recording scheduled or running (0 when none): an Android box starts its helper at power-on
+// while one is still due (service/android.js boot.json, android/tv BootReceiver).
+function dueUntil() {
+  var until = 0; (load().recs || []).forEach(function (r) { if ((r.status === 'scheduled' || r.status === 'recording') && r.end > until) until = r.end; });
+  return until;
+}
+/* For an Android box's wake-ups (service/android.js boot.json, android/tv RecWake): when the next scheduled
+   recording starts (0 when none) and whether one is recording now. */
+function dueNext() {
+  var now = Date.now(), next = 0, recording = false;
+  (load().recs || []).forEach(function (r) {
+    if (r.status === 'recording') recording = true;
+    if (r.status === 'scheduled' && r.end > now && (!next || r.start < next)) next = r.start;
+  });
+  return { next: next, recording: recording };
+}
+// A path for the root shell line that starts the agent, in single quotes (a space or $ in it stays text).
+function shq(s) { return "'" + String(s).replace(/'/g, "'\\''") + "'"; }
+function neededFile() { try { return path.join(require('./storage').sub('rec'), 'needed.json'); } catch (e) { return ''; } }
+// In the helper: once a minute, the agent is started again when a recording still needs it and it isn't answering.
+var watchT = null;
+function watchAgent() {
+  if (AGENT || !lcall || watchT) return;
+  watchT = setInterval(function () {
+    var n = null; try { n = JSON.parse(fs.readFileSync(neededFile(), 'utf8')); } catch (e) { return; }
+    if (!n || !(n.until > Date.now())) return;
+    agentUp(function (up) { if (!up) { note('warn', 'recording agent not answering with a recording due: starting it again'); ensureAgent(function () {}); } });
+  }, +(process.env.TIVIBRO_REC_WATCH_MS || 60000));
+  if (watchT.unref) watchT.unref();
+}
+/* ---------- the network share: WebDAV (recdav.js) or Windows / Samba (recsmb.js) ---------- */
+// A part on the share is "dav:<path under the share's address>" (either kind); a USB part is a file path.
+function isDavPath(f) { return String(f || '').indexOf('dav:') === 0; }
+function isDav(r) { return !!(r && r.parts && r.parts.length ? isDavPath(r.parts[0]) : r && r.davAddr); }
+function relOf(f) { return String(f).slice(4); }
+function target() { var t = load().target; return t && (t.type === 'webdav' || t.type === 'smb') && t.address ? t : null; }
+// The module that talks to a share: recsmb.js for smb://, recdav.js for WebDAV.  Both take the same calls.
+function Net(t) { return t && (t.type === 'smb' || /^smb:/.test(String(t.address || ''))) ? Rsmb : Dav; }
+// The share a recording is on: today's login when it's the same address, else the address alone.
+function davFor(r) { var t = target(); return t && t.address === r.davAddr ? t : { type: /^smb:/.test(String(r.davAddr || '')) ? 'smb' : 'webdav', address: r.davAddr }; }
+/* The share's free room, for the Recordings screen and Settings: asked in the background (a Windows share answers;
+   WebDAV has no simple way, so -1), at most every 2 minutes, and given with the next list. */
+var room = { address: '', freeMB: -1, at: 0 };
+function shareRoom(t) {
+  if (!t || !Net(t).free || (room.address === t.address && Date.now() - room.at < 120000)) return;
+  room.at = Date.now();
+  Net(t).free(t, function (mb) { room = { address: t.address, freeMB: mb, at: Date.now() }; });
+}
+// Live pause on the share as well (on unless turned off with the target: { pause: false }).
+function pauseToShare() { var t = target(); return !!t && t.pause !== false; }
+function byId(id) { var hit = null; load().recs.forEach(function (r) { if (r.id === id) hit = r; }); return hit; }
+/* How long it is to watch: the time it was recording, less the time a dropped connection took to come back. */
+function lengthOf(r) {
+  if (!r.startedAt) return 0;
+  var to = r.status === 'recording' ? Date.now() : (r.endedAt || Math.min(r.end, Date.now()));
+  var down = (r.down || 0) + (r.status === 'recording' && run[r.id] && run[r.id].downSince ? Date.now() - run[r.id].downSince : 0);
+  return Math.max(0, Math.round((to - r.startedAt - down) / 1000));
+}
+function pub(r) {
+  return { id: r.id, title: r.title, channel: r.channel, start: r.start, end: r.end, status: r.status, bytes: r.bytes || 0, parts: (r.parts || []).length,
+    kind: r.kind || '', error: r.error || '', drive: r.driveName || '', startedAt: r.startedAt || 0, gaps: r.gaps || 0, dur: lengthOf(r), endedAt: r.endedAt || 0, logo: r.logo || '', key: r.key || '', desc: r.desc || '', ep: r.ep || '', meta: r.meta || null,
+    rule: r.rule || '', epk: r.epk || '',
+    where: isDav(r) ? 'share' : r.parts && r.parts.length ? 'usb' : '', net: isDav(r) && /^smb:/.test(String(r.davAddr || '')) ? 'smb' : '', conv: r.conv ? { running: !!r.conv.running, pct: r.conv.pct || 0, done: r.conv.done || '', error: r.conv.error || '' } : null, folder: r.parts && r.parts[0] ? path.dirname(r.parts[0]).split(FOLDER).pop().replace(/^\//, '') : '' };
+}
+/* The drive's room (df, in the background: storage.js dfOf): free and total MB, -1 until df has answered.  Never
+   waited for: a df that hung froze the whole helper (issue #296). */
+function space(dir) {
+  var x = require('./storage').dfOf(dir);
+  return { dir: dir, freeMB: x.freeMB, totalMB: x.totalMB };
+}
+var LOW_MB = 500;
+/* No USB drive: live pause can still use a little of the TV's own storage (a 10-minute pause at most, and only
+   while it has room to spare: webOS needs it, and the always-on rewind buffer never goes there, to spare the flash).
+   The helper's own folder (or the agent's, as root), with 700 MB free at least (a C2 has about 1 GB); 400 MB is always left. */
+var TV_ROOM_MB = +(process.env.TIVIBRO_TS_TV_ROOM_MB || 700);
+function tvRoom() {
+  var d = '';
+  try { d = AGENT ? path.join('/media/developer/.tivibro-rec', 'pause') : require('./storage').sub('pause'); if (AGENT) { try { fs.mkdirSync(d); } catch (e) {} } } catch (e) { return ''; }
+  var sp = space(d);
+  return sp.freeMB < 0 || sp.freeMB >= TV_ROOM_MB ? d : '';
+}
+// A drive's write error, said the way a person would.
+function driveError(e) {
+  if (e && e.code === 'ENOSPC') return 'the USB drive is full';
+  if (e && /^(ENOENT|EIO|EROFS|ENODEV|ENXIO)$/.test(e.code)) return 'the USB drive was unplugged or stopped working';
+  return 'the drive refused it: ' + (e && e.message || e);
+}
+
+/* ---------- drives ---------- */
+var seen = [];      // what drives() looked at and why it was left out, for /record/drives and the log
+// media: a box's shared Movies folder, where Android lets an app write only video files (a test file named as one).
+function writable(d, media) { try { var t = path.join(d, media ? '.tivibro-w.ts' : '.tivibro-w'); fs.writeFileSync(t, '1'); fs.unlinkSync(t); return true; } catch (e) { seen.push(d + ': ' + e.code); return false; } }
+// The USB partitions webOS mounted that TiviBro can write to: [{ dir, name, freeMB }], the one picked first.
+function drives() {
+  var out = [];
+  seen = [];
+  /* An Android box (service/android.js): the app names the places it may write, its own folder on the box's storage
+     and on each USB drive or SD card, and the shared Movies folder where Android lets it (TIVIBRO_DRIVES,
+     [{ dir, name, media }]), as webOS's mounts are named below.  media: video files only (no live pause there). */
+  var given = null; try { if (process.env.TIVIBRO_DRIVES) given = JSON.parse(process.env.TIVIBRO_DRIVES); } catch (e) { given = null; }
+  if (given) given.forEach(function (g) {
+    if (!g || !g.dir || out.some(function (o) { return o.name === g.name; })) return;
+    try { fs.mkdirSync(g.dir, { recursive: true }); } catch (e) {}
+    if (writable(g.dir, g.media)) out.push({ dir: g.dir, name: String(g.name || g.dir), freeMB: require('./storage')._freeMB(g.dir), media: !!g.media });
+  });
+  if (!given) ROOTS.forEach(function (USB) {
+    var disks = []; try { disks = fs.readdirSync(USB); } catch (e) { return; }
+    disks.forEach(function (d) {
+      var parts = []; try { parts = fs.readdirSync(path.join(USB, d)); } catch (e) {}
+      parts.forEach(function (p) {
+        var dir = path.join(USB, d, p);
+        try { if (!fs.statSync(dir).isDirectory()) return; } catch (e) { return; }
+        if (out.some(function (o) { return o.name === p; })) return;      // the same drive seen twice (/tmp/usb and /tmp/tvusb)
+        if (writable(dir)) out.push({ dir: dir, name: p, freeMB: require('./storage')._freeMB(dir) });
+      });
+    });
+  });
+  /* The partition chosen in Settings > Recording > USB drive (discussion #199: a drive with a small first
+     partition) first, so recordings and live pause go there; the rest as webOS mounted them. */
+  var pick = load().drive || '';
+  if (pick) out.sort(function (a, b) { return (a.name === pick ? 0 : 1) - (b.name === pick ? 0 : 1); });
+  return out;
+}
+function folderOn(drive) {
+  var dir = path.join(drive, FOLDER);
+  try { fs.mkdirSync(dir); } catch (e) { if (e.code !== 'EEXIST') throw e; }
+  return dir;
+}
+// A file name from the title and the time: "Hockey Night 2026-11-18 19.30.ts" (no characters FAT/exFAT refuse).
+function nameFor(r, ext, n) {
+  var d = new Date(r.startedAt || Date.now()), p = function (x) { return (x < 10 ? '0' : '') + x; };
+  var t = String(r.title || r.channel || 'Recording').replace(/[\\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 80) || 'Recording';
+  return t + ' ' + d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + '.' + p(d.getMinutes()) + (n > 1 ? ' part ' + n : '') + '.' + ext;
+}
+
+/* ---------- fetching through the relay ---------- */
+/* A request through the relay, following redirects.  What it returns stops whichever request is current: most
+   providers answer a channel with a redirect to a signed link, and stopping only the first request left the
+   redirected one streaming with nobody reading it (a pause given up kept an account connection busy for
+   minutes, until the relay gave up reconnecting it, and pushed accounts over their connection limit). */
+function get(u, cb, h) {
+  h = h || { req: null, dead: false, abort: function () { this.dead = true; try { if (this.req) this.req.abort(); } catch (e) {} } };
+  if (h.dead) return h;
+  var o = URL_.parse(u);
+  var req = h.req = http.get({ hostname: o.hostname, port: o.port, path: o.path, headers: { 'User-Agent': 'TiviBro recorder', 'Connection': 'close' } }, function (res) {
+    if (h.dead) { res.resume(); req.abort(); return; }
+    if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) { res.resume(); return get(URL_.resolve(u, res.headers.location), cb, h); }
+    cb(null, res, u);
+  });
+  req.on('error', function (e) { if (!h.dead) cb(e); });
+  req.setTimeout(20000, function () { req.abort(); });
+  return h;
+}
+function getText(u, cb) {
+  get(u, function (e, res, at) {
+    if (e) return cb(e);
+    if (res.statusCode !== 200) { res.resume(); return cb(new Error('HTTP ' + res.statusCode)); }
+    var chunks = [], n = 0;
+    res.on('data', function (c) { n += c.length; if (n < 4 * 1024 * 1024) chunks.push(c); });
+    res.on('end', function () { cb(null, Buffer.concat(chunks).toString('utf8'), at); });
+    res.on('error', cb);
+  });
+}
+// A playlist by its type, or by its name when the type says nothing useful (a .m3u8 that answers video/mp2t is a stream).
+function isPlaylist(res, u) { var ct = res.headers['content-type'] || ''; return /mpegurl/i.test(ct) || (/\.m3u8(\?|$)/i.test(u) && !/^video\/|octet-stream/i.test(ct)); }
+
+Feed.setup({ get: get, getText: getText, fetchAll: function (u, cb) { fetchAll(u, cb); }, isPlaylist: isPlaylist, log: function (o) { logf(o); } });
+
+/* ---------- writing ---------- */
+function openPart(r, R) {
+  if (R.dav) return openDavPart(r, R);
+  if (R.out) { try { R.out.end(); } catch (e) {} }
+  var n = (r.parts || []).length + 1, file = path.join(R.dir, nameFor(r, r.kind === 'mp4' ? 'mp4' : 'ts', n));
+  r.parts = (r.parts || []).concat([file]);
+  R.out = fs.createWriteStream(file, { flags: 'a' }); R.partBytes = 0;
+  R.out.on('error', function (e) { fail(r, driveError(e)); });
+  if (R.init) { R.out.write(R.init); R.partBytes += R.init.length; }
+  save();
+}
+function openDavPart(r, R) {
+  if (R.out) { var old = R.out; old.end(function (e) { if (e) note('warn', 'recording: a part on the share didn\'t finish', { title: r.title, e: e.message }); }); }
+  var n = (r.parts || []).length + 1, rel = FOLDER + '/' + nameFor(r, r.kind === 'mp4' ? 'mp4' : 'ts', n), at = r.parts.length;
+  r.parts = (r.parts || []).concat(['dav:' + rel]); r.psize = (r.psize || []).concat([0]);
+  var w = Net(R.dav).upload(R.dav, rel, function (e) {
+    // The connection to the share dropped: a gap, and the next data starts a new part.
+    if (R.out === w) R.out = null;
+    if (R.stopped) return;
+    r.gaps = (r.gaps || 0) + 1;
+    note('warn', 'recording: the share stopped taking it, a new part', { title: r.title, e: e.message, part: at + 1 });
+    // What the share kept of it (what was on its way when it dropped is lost): the size the player is told.
+    setTimeout(function () { Net(R.dav).size(R.dav, rel, function (n) { if (n >= 0 && r.psize && n < r.psize[at]) { r.bytes -= r.psize[at] - n; r.psize[at] = n; save(); } }); }, 2000);
+  });
+  R.out = w; R.partBytes = 0; R.partAt = Date.now();
+  if (R.init) { w.write(R.init); R.partBytes += R.init.length; r.psize[at] += R.init.length; }
+  save();
+}
+function write(r, R, buf) {
+  if (R.dav) {
+    if (R.stopped) return true;
+    if (!R.out || (Date.now() - R.partAt > DAV_PART_MS && R.partBytes > 0)) openPart(r, R);
+    R.partBytes += buf.length; r.bytes = (r.bytes || 0) + buf.length; r.psize[r.psize.length - 1] += buf.length;
+    return R.out.write(buf);
+  }
+  if (!R.out || R.stopped) return true;
+  if (R.partBytes + buf.length > PART_MAX && R.partBytes > 0) openPart(r, R);
+  R.partBytes += buf.length; r.bytes = (r.bytes || 0) + buf.length; R.fails = 0;
+  return R.out.write(buf);
+}
+
+/* ---------- a recording ---------- */
+/* What arrives on the channel's feed (feed.js: one connection to the provider per channel, shared with live pause
+   of the same channel), written as it comes. */
+function begin(r) {
+  if (run[r.id]) return;
+  var drive = r.drive, all = drives(), tg = target();
+  if (!drive || !all.some(function (d) { return d.dir === drive; })) drive = all.length ? all[0].dir : '';
+  // To the share: when it's asked for (Settings > Recording > Record to), or when there's no USB drive.
+  if (tg && (r.dest === 'share' || !drive) && !(r.parts || []).length || r.davAddr && tg && tg.address === r.davAddr) return beginDav(r, tg);
+  if (!drive) return fail(r, 'no USB drive TiviBro can write to');
+  var sp = space(drive);
+  if (sp.freeMB >= 0 && sp.freeMB < LOW_MB) return fail(r, 'the USB drive is full');
+  var fdir; try { fdir = folderOn(drive); } catch (e) { return fail(r, driveError(e)); }
+  var R = run[r.id] = { dir: fdir, out: null, stopped: false, init: null };
+  r.driveName = path.basename(drive); r.status = 'recording'; r.startedAt = r.startedAt || Date.now();
+  note('info', 'recording started', { title: r.title, drive: r.driveName });
+  R.feed = Feed.open(r.key || r.url, r.url, r.alt, feedOf(r, R));
+  if (R.feed.shared) note('info', 'recording: sharing the channel\'s connection', { title: r.title });
+  R.endT = setTimeout(function () { if (run[r.id] === R) finish(r); }, Math.max(0, r.end - Date.now()));
+  save();
+}
+function feedOf(r, R) {
+  return {
+    kind: function (k) { if (!r.bytes) r.kind = k; },
+    init: function (b) { R.init = b; },
+    data: function (c) { if (R.stopped) return; if (!R.out) openPart(r, R); write(r, R, c); },
+    piece: function (pc) { if (R.stopped) return; if (!pc.buf) { r.gaps = (r.gaps || 0) + 1; return; } if (!R.out) openPart(r, R); write(r, R, pc.buf); },
+    down: function (why) {
+      r.gaps = (r.gaps || 0) + 1;
+      if (!R.downSince) R.downSince = Date.now();
+      if (r.gaps === 1 || r.gaps % 10 === 0) note('warn', 'recording reconnecting', { title: r.title, e: why, gaps: r.gaps });
+    },
+    up: function () { back(r, R); },
+    fatal: function (why) { fail(r, why); },
+    ended: function () { finish(r); }
+  };
+}
+function beginDav(r, tg) {
+  var R = run[r.id] = { dav: tg, dir: FOLDER, out: null, stopped: false, init: null };
+  r.davAddr = tg.address; r.driveName = tg.name || 'network share'; r.status = 'recording'; r.startedAt = r.startedAt || Date.now();
+  note('info', 'recording started', { title: r.title, to: 'share' });
+  Net(tg).mkdirs(tg, FOLDER, function (e) {
+    if (e) note('warn', 'recording: the share\'s folder', { e: e.message });
+    if (R.stopped) return;
+    R.feed = Feed.open(r.key || r.url, r.url, r.alt, feedOf(r, R));
+    R.endT = setTimeout(function () { if (run[r.id] === R) finish(r); }, Math.max(0, r.end - Date.now()));
+  });
+  save();
+}
+// Connected again: the time it was down doesn't count in its length.
+function back(r, R) { if (R.downSince) { r.down = (r.down || 0) + (Date.now() - R.downSince); R.downSince = 0; } }
+
+function fetchAll(u, cb) {
+  get(u, function (e, res) {
+    if (e) return cb(e);
+    if (res.statusCode !== 200) { res.resume(); return cb(new Error('HTTP ' + res.statusCode)); }
+    var chunks = [];
+    res.on('data', function (c) { chunks.push(c); });
+    res.on('end', function () { cb(null, Buffer.concat(chunks)); });
+    res.on('error', cb);
+  });
+}
+function halt(r) {
+  var R = run[r.id]; if (!R) return;
+  R.stopped = true; clearTimeout(R.endT);
+  try { if (R.feed) R.feed.close(); } catch (e) {}
+  // On the share, the last part's upload finishes first; filing it waits for that (tidy).
+  if (R.dav && R.out) { r.uploading = true; try { R.out.end(function () { r.uploading = false; save(); tidy(r); }); } catch (e) { r.uploading = false; } }
+  else { try { if (R.out) R.out.end(); } catch (e) {} }
+  delete run[r.id];
+}
+function finish(r) {
+  var R0 = run[r.id]; if (R0) back(r, R0);
+  r.endedAt = Date.now();
+  halt(r);
+  r.status = r.bytes > 0 ? 'done' : 'failed';
+  if (!r.bytes && !r.error) r.error = 'nothing arrived from the provider';
+  note('info', 'recording ' + r.status, { title: r.title, mb: Math.round((r.bytes || 0) / 1048576), gaps: r.gaps || 0 });
+  save(); tidy(r); keepOnly(r);
+}
+function fail(r, why) {
+  if (!r.endedAt && r.startedAt) r.endedAt = Date.now();
+  halt(r);
+  r.status = r.bytes > 0 ? 'done' : 'failed'; r.error = why;
+  note('warn', 'recording failed', { title: r.title, e: why });
+  save(); tidy(r); keepOnly(r);
+}
+/* ---------- recording rules (app/js/recrules.js) ----------
+   Kept here with the recordings, so the phone and the web editor see them and they outlive the app's storage.  The app
+   reads the guide and schedules what a rule matches (a series by its title; a time on chosen days); here they're only
+   stored, and a rule's "keep the last N" is applied as each of its recordings finishes. */
+function cleanRule(q) {
+  var r = q && typeof q === 'object' ? q : {}, kind = r.kind === 'time' ? 'time' : r.kind === 'series' ? 'series' : '';
+  if (!kind) return null;
+  var out = { id: /^[a-z0-9]{1,40}$/i.test(String(r.id || '')) ? String(r.id) : 'u' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+    kind: kind, title: String(r.title || '').slice(0, 200), key: String(r.key || '').slice(0, 200), channel: String(r.channel || '').slice(0, 200),
+    keep: Math.max(0, Math.min(50, +r.keep || 0)), created: +r.created || Date.now() };
+  if (kind === 'series') { out.any = !!r.any; out.newOnly = !!r.newOnly; if (!out.title) return null; }
+  else {
+    out.start = +r.start || 0; out.dur = Math.max(60000, Math.min(12 * 3600e3, +r.dur || 0));
+    out.days = (Array.isArray(r.days) ? r.days : []).map(Number).filter(function (d, i, l) { return d >= 0 && d <= 6 && l.indexOf(d) === i; }).sort();
+    if (!out.start || !out.key) return null;
+  }
+  return out;
+}
+// A rule's recordings past its "keep the last N": the oldest finished ones go (never one being watched or converted).
+function keepOnly(r) {
+  var rule = r.rule && (load().rules || []).filter(function (x) { return x.id === r.rule; })[0];
+  if (!rule || !rule.keep) return;
+  var mine = load().recs.filter(function (x) { return x.rule === rule.id && x.status === 'done'; }).sort(function (a, b) { return b.start - a.start; });
+  mine.slice(rule.keep).forEach(function (old) {
+    if ((watched[old.id] && watched[old.id].n > 0) || (old.conv && old.conv.running)) return;
+    note('info', 'recording rule: an older one goes (keep ' + rule.keep + ')', { title: old.title });
+    drop(old);
+  });
+}
+
+/* ---------- for Plex, Jellyfin, Kodi and Infuse (discussion #94) ---------- */
+/* A finished recording is moved where a media server finds it, under names it reads, with what TMDB knows beside it:
+     TiviBro Recordings/TV/<Show>/<Show> - s01e02.ts          (the guide's episode number)
+     TiviBro Recordings/TV/<Show>/<Show> - 2026-11-20 10.00.ts (no number: Plex's date-based episodes)
+     TiviBro Recordings/Movies/<Title> (Year)/<Title> (Year).ts (TMDB says it's a movie)
+   A recording in parts gets " - pt1", " - pt2" (Plex plays them as one).  Beside it: a .nfo with the title, plot,
+   year, genre, rating and channel (Jellyfin, Emby, Kodi, Infuse; Plex with an agent), and the poster as poster.jpg
+   in its folder (all of them, Plex too).  Done when it finishes and again when TMDB's details arrive.  So a "TV" and a
+   "Movies" library on the drive's folder is all a media server needs. */
+function clean(s) { return String(s || '').replace(/[\\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').replace(/^[. ]+|[. ]+$/g, '').slice(0, 80); }
+function metaOf(r) { return r.meta && !r.meta.miss ? r.meta : null; }
+function epOf(r) { var m = /S(\d{1,3})\s*E(\d{1,4})/i.exec(r.ep || ''); return m ? { s: +m[1], e: +m[2] } : null; }
+// TMDB's answer is a movie unless it says show (its shows carry kind "show"; movies none).
+function isMovie(r) { var m = metaOf(r); return !!m && !r.ep && !/show|season|episode|tv/i.test(m.kind || ''); }
+function pad2(x) { return (x < 10 ? '0' : '') + x; }
+function libPlace(r) {
+  var m = metaOf(r), d = new Date(r.startedAt || r.start || Date.now());
+  var date = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  if (isMovie(r)) {
+    var t = clean(m.title || r.title) || 'Recording', y = /^\d{4}$/.test(String(m.year || '')) ? ' (' + m.year + ')' : '';
+    return { dir: ['Movies', t + y], base: t + y, movie: true };
+  }
+  var show = clean(r.title) || clean(r.channel) || 'Recording', ep = epOf(r);
+  return { dir: ['TV', show], show: show, base: show + ' - ' + (ep ? 's' + pad2(ep.s) + 'e' + pad2(ep.e) : date + ' ' + pad2(d.getHours()) + '.' + pad2(d.getMinutes())), ep: ep };
+}
+function mkdirp(d) { if (fs.existsSync(d)) return; mkdirp(path.dirname(d)); fs.mkdirSync(d); }
+// The recordings folder a part sits in: what's above "TiviBro Recordings".
+function rootOf(f) { var i = f.lastIndexOf(path.sep + FOLDER + path.sep); return i < 0 ? '' : f.slice(0, i + FOLDER.length + 1); }
+// Empty folders a move or delete left (TV/<Show>, Movies/<Title>), never the recordings folder itself.
+function prune(dir, root) {
+  while (root && dir.length > root.length && dir.indexOf(root) === 0) {
+    try { var left = fs.readdirSync(dir).filter(function (n) { return n !== '.DS_Store'; }); if (left.length) return; fs.rmdirSync(dir); } catch (e) { return; }
+    dir = path.dirname(dir);
+  }
+}
+function xml(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+function nfo(r, pl) {
+  var m = metaOf(r) || {}, d = new Date(r.startedAt || r.start || Date.now());
+  var aired = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()), plot = m.plot || r.desc || '';
+  var tag = function (k, v) { return v || v === 0 ? '  <' + k + '>' + xml(v) + '</' + k + '>\n' : ''; };
+  var body = pl.movie
+    ? tag('title', m.title || r.title) + tag('year', m.year) + tag('plot', plot) + tag('genre', m.genre) + tag('rating', m.rating) + tag('runtime', m.runtime) + tag('studio', r.channel) + tag('dateadded', aired)
+    : tag('title', pl.ep ? r.title + ' ' + (r.ep || '') : r.title + ' ' + aired) + tag('showtitle', r.title) + (pl.ep ? tag('season', pl.ep.s) + tag('episode', pl.ep.e) : '') + tag('plot', r.desc || plot) + tag('aired', aired) + tag('genre', m.genre) + tag('studio', r.channel);
+  var root = pl.movie ? 'movie' : 'episodedetails';
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<!-- Recorded by TiviBro from ' + xml(r.channel) + ' -->\n<' + root + '>\n' + body + '</' + root + '>\n';
+}
+function fetchTo(u, file, cb) {
+  var done = false, end = function (e) { if (done) return; done = true; if (e) { try { fs.unlinkSync(file + '.tmp'); } catch (x) {} } cb(e); };
+  var req = require('https').get(u, function (res) {
+    if (res.statusCode !== 200) { res.resume(); return end(new Error('HTTP ' + res.statusCode)); }
+    var out = fs.createWriteStream(file + '.tmp'), n = 0;
+    res.on('data', function (c) { n += c.length; if (n > 4 * 1024 * 1024) { req.abort(); out.end(); end(new Error('too big')); } });
+    res.pipe(out);
+    out.on('finish', function () { if (done) return; fs.rename(file + '.tmp', file, end); });
+    out.on('error', end);
+  });
+  req.on('error', end); req.setTimeout(20000, function () { req.abort(); end(new Error('timeout')); });
+}
+function sides(r) { return (r.side || []).slice(); }
+// Moves the parts (and anything beside them) and writes the details.  Only for a finished one, not while it converts.
+function tidy(r) {
+  if (r.status !== 'done' || !(r.parts || []).length || (r.conv && r.conv.running) || process.env.TIVIBRO_REC_TIDY === '0') return;
+  if (isDav(r)) return tidyDav(r);
+  var pl = libPlace(r), m = metaOf(r), key = JSON.stringify([pl.dir, pl.base, m && m.poster, m && m.plot, (r.parts || []).length]);
+  if (r.tidied === key) return;
+  var root = rootOf(r.parts[0]); if (!root) return;
+  var dir = path.join.apply(path, [root].concat(pl.dir)), many = r.parts.length > 1, ext = path.extname(r.parts[0]) || '.ts';
+  try { mkdirp(dir); } catch (e) { return note('warn', 'recording: could not make its folder', { title: r.title, e: e.code || e.message }); }
+  var olds = r.parts.map(function (f) { return path.dirname(f); }).concat(sides(r).map(function (f) { return path.dirname(f); }));
+  // Its files beside it before: gone (written again below).
+  sides(r).forEach(function (f) { try { fs.unlinkSync(f); } catch (e) {} });
+  r.side = [];
+  // A name taken by another recording (the same film twice): " (2)".
+  var base = pl.base, n = 2, taken = function (b) { return r.parts.some(function (f, i) { var t = path.join(dir, b + (many ? ' - pt' + (i + 1) : '') + ext); return t !== f && fs.existsSync(t); }); };
+  while (taken(base) && n < 50) base = pl.base + ' (' + n++ + ')';
+  r.parts = r.parts.map(function (f, i) {
+    var to = path.join(dir, base + (many ? ' - pt' + (i + 1) : '') + ext);
+    if (to === f) return f;
+    try { fs.renameSync(f, to); return to; } catch (e) { note('warn', 'recording: could not move it', { title: r.title, e: e.code || e.message }); return f; }
+  });
+  olds.forEach(function (d) { if (d !== dir) prune(d, root); });
+  var nf = path.join(dir, base + '.nfo');
+  try { fs.writeFileSync(nf, nfo(r, pl)); r.side.push(nf); } catch (e) {}
+  r.tidied = key; save();
+  // The poster, larger than the list's (w500): the folder's poster.jpg, kept if one is there (a show's earlier episode).
+  if (m && m.poster) {
+    var pf = path.join(dir, 'poster.jpg');
+    if (fs.existsSync(pf)) { if (pl.movie) r.side.push(pf); return; }
+    fetchTo(String(m.poster).replace(/\/t\/p\/w\d+\//, '/t/p/w500/'), pf, function (e) {
+      if (e) return note('warn', 'recording: poster not saved', { title: r.title, e: e.message });
+      if (pl.movie) { r.side.push(pf); save(); }
+    });
+  }
+}
+
+/* The same on the share: folders made (MKCOL), the parts moved (MOVE), the .nfo and the poster put beside them.
+   One at a time per recording; a step that fails leaves it where it is, and it's tried again next time. */
+// A folder on the share left with nothing (or only its poster.jpg) goes, and its parent the same way, up to the recordings folder.
+function davPrune(t, d) {
+  if (!d || d === FOLDER || d.indexOf(FOLDER + '/') !== 0) return;
+  Net(t).names(t, d, function (l) {
+    if (!l) return;
+    var gone = function () { Net(t).del(t, d, function (e) { if (!e) davPrune(t, path.dirname(d)); }); };
+    if (!l.length) return gone();
+    if (l.length === 1 && l[0] === 'poster.jpg') Net(t).del(t, d + '/poster.jpg', function (e) { if (!e) gone(); });
+  });
+}
+function tidyDav(r) {
+  if (r.tidying || r.uploading) return;
+  var pl = libPlace(r), m = metaOf(r), key = JSON.stringify([pl.dir, pl.base, m && m.poster, m && m.plot, r.parts.length]);
+  if (r.tidied === key) return;
+  var t = davFor(r), dir = FOLDER + '/' + pl.dir.join('/'), many = r.parts.length > 1, ext = path.extname(relOf(r.parts[0])) || '.ts';
+  r.tidying = true;
+  var stop = function (e) { r.tidying = false; if (e) note('warn', 'recording: filing on the share', { title: r.title, e: e.message }); save(); };
+  Net(t).mkdirs(t, dir, function (e) {
+    if (e) return stop(e);
+    var olds = r.parts.map(function (f) { return path.dirname(relOf(f)); }), i = 0;
+    (function each() {
+      if (i >= r.parts.length) return after();
+      var from = relOf(r.parts[i]), to = dir + '/' + pl.base + (many ? ' - pt' + (i + 1) : '') + ext, at = i++;
+      if (from === to) return each();
+      Net(t).move(t, from, to, function (e2) { if (e2) return stop(e2); r.parts[at] = 'dav:' + to; each(); });
+    })();
+    function after() {
+      (r.side || []).forEach(function (f) { if (isDavPath(f)) Net(t).del(t, relOf(f), function () {}); });
+      r.side = [];
+      var nf = dir + '/' + pl.base + '.nfo';
+      Net(t).put(t, nf, nfo(r, pl), 'text/xml', function (e3) {
+        if (!e3) r.side.push('dav:' + nf);
+        // The folder it left (the top one, or another show's), when it's empty now: gone.
+        olds.forEach(function (d) { if (d !== dir) davPrune(t, d); });
+        r.tidied = key;
+        if (!(m && m.poster)) return stop();
+        var tmp = path.join(require('os').tmpdir(), 'tivibro-poster-' + r.id + '.jpg');
+        fetchTo(String(m.poster).replace(/\/t\/p\/w\d+\//, '/t/p/w500/'), tmp, function (e4) {
+          if (e4) { try { fs.unlinkSync(tmp); } catch (x) {} return stop(); }
+          var buf = null; try { buf = fs.readFileSync(tmp); } catch (x) {} try { fs.unlinkSync(tmp); } catch (x) {}
+          if (!buf) return stop();
+          Net(t).put(t, dir + '/poster.jpg', buf, 'image/jpeg', function (e5) { if (!e5 && pl.movie) r.side.push('dav:' + dir + '/poster.jpg'); stop(); });
+        });
+      });
+    }
+  });
+}
+
+/* ---------- Convert to MP4 (or MKV) ---------- */
+/* On a finished recording, from the Recordings screen: ffmpeg copies it (no re-encoding: a few minutes of disk work,
+   little CPU) into one .mp4 with TMDB's details inside (title, plot, year, genre, show, season and episode, channel),
+   which Plex, Infuse and Apple TV apps read.  When MP4 can't hold the channel's sound or picture, MKV instead, with
+   the poster inside too.  The new file replaces the parts only once it's whole, and plays in TiviBro like before.
+   Needs as much free room as the recording on the drive while it runs. */
+var conv = {}, watched = {};
+// Watched now, or in the last half minute (a player asks for the next piece every few seconds).
+function inUse(id) { var w = watched[id]; return !!w && (w.n > 0 || Date.now() - w.at < +(process.env.TIVIBRO_REC_INUSE_MS || 30000)); }
+function tagsFor(r, mkv) {
+  var m = metaOf(r) || {}, pl = libPlace(r), d = new Date(r.startedAt || r.start || Date.now()), t = [];
+  var add = function (k, v) { if (v || v === 0) t.push('-metadata', k + '=' + String(v).slice(0, 1000)); };
+  add('title', pl.movie ? (m.title || r.title) : pl.ep ? r.title + ' ' + r.ep : r.title + ' ' + d.toDateString());
+  add('date', m.year || d.getFullYear()); add('genre', m.genre); add('comment', 'Recorded by TiviBro from ' + r.channel);
+  add('description', String(m.plot || r.desc || '').slice(0, 250)); add('synopsis', m.plot || r.desc);
+  if (!pl.movie) { add('show', r.title); add('network', r.channel); if (pl.ep) { add('season_number', pl.ep.s); add('episode_sort', pl.ep.e); add('episode_id', r.ep); } }
+  if (!mkv) add('media_type', pl.movie ? 9 : 10);
+  return t;
+}
+/* cover: for an MP4, a small MKV holding the poster (coverMkv), whose picture becomes the MP4's cover art (Apple's
+   apps and Plex show it); nv: how many pictures the recording has, so the cover is the one after them. */
+function convArgs(r, tmp, mkv, poster, hevc, fromFile, cover, nv) {
+  var a = ['-hide_banner', '-nostdin', '-loglevel', 'error', '-fflags', '+genpts+discardcorrupt'];
+  a = a.concat(fromFile ? ['-i', fromFile] : ['-f', 'mpegts', '-i', 'pipe:0']);
+  if (!mkv && cover) a = a.concat(['-i', cover]);
+  a = a.concat(['-map', '0:v?', '-map', '0:a?']);
+  if (!mkv && cover) a = a.concat(['-map', '1:v:0']);
+  a = a.concat(['-c', 'copy', '-sn', '-dn', '-avoid_negative_ts', 'make_zero']).concat(tagsFor(r, mkv));
+  if (mkv) { if (poster) a = a.concat(['-attach', poster, '-metadata:s:t', 'mimetype=image/jpeg', '-metadata:s:t', 'filename=cover.jpg']); a.push('-f', 'matroska'); }
+  else {
+    if (hevc) a.push('-tag:v:0', 'hvc1');
+    if (cover) a.push('-disposition:v:' + (nv || 0), 'attached_pic');
+    a.push('-movflags', '+faststart', '-f', 'mp4');
+  }
+  return a.concat(['-y', tmp]);
+}
+/* Whether this converter reads JPEG (its mjpeg decoder), asked once in the background: cb(yes).  Never waited for
+   with the helper stopped (issue #296: a child process the helper waited on froze it for good). */
+var coverOk = {};
+function canCover(bin, cb) {
+  if (bin in coverOk) return cb(coverOk[bin]);
+  var done = false, end = function (yes) { if (done) return; done = true; coverOk[bin] = yes; cb(yes); };
+  try {
+    cp.execFile(bin, ['-hide_banner', '-decoders'], { timeout: 10000, killSignal: 'SIGKILL', maxBuffer: 4 * 1048576 }, function (e, out) { end(!e && /\smjpeg\s/.test(String(out || ''))); });
+  } catch (e) { end(false); }
+  setTimeout(function () { end(false); }, 12000);
+}
+// The poster in a small MKV (an attachment, which ffmpeg reads back as a cover picture: no image reader needed in our build).
+function coverArgs(src, poster, out) { return ['-hide_banner', '-nostdin', '-loglevel', 'error', '-i', src, '-t', '0.1', '-map', '0:a:0', '-c', 'copy', '-attach', poster, '-metadata:s:t', 'mimetype=image/jpeg', '-metadata:s:t', 'filename=cover.jpg', '-f', 'matroska', '-y', out]; }
+function convert(r) {
+  if (r.status !== 'done' || !(r.parts || []).length) return 'only a finished recording';
+  if (isDav(r)) return 'a recording on a network share can\'t be converted on the TV (it would have to come down and go back up)';
+  if (r.conv && r.conv.running) return '';
+  if (r.kind === 'mkv' || (r.kind === 'mp4' && r.conv && r.conv.done)) return 'it\'s converted already';
+  if (r.kind === 'mp4' && r.parts.length > 1) return 'a recording in parts from an MP4 channel can\'t be joined';
+  var Ff = require('./ffmpeg'), bin = Ff.binary();
+  if (!bin) return 'TiviBro\'s converter isn\'t on this TV yet (it unpacks a minute after the start)';
+  var dir = path.dirname(r.parts[0]), sp = space(dir);
+  if (sp.freeMB >= 0 && sp.freeMB < (r.bytes || 0) / 1048576 + LOW_MB) return 'not enough room on the drive: it needs ' + Math.ceil((r.bytes || 0) / 1073741824 * 10) / 10 + ' GB free while it converts';
+  var pl = libPlace(r), base = path.basename(r.parts[0], path.extname(r.parts[0])).replace(/ - pt1$/, '');
+  var poster = path.join(dir, 'poster.jpg'); if (!fs.existsSync(poster)) poster = '';
+  r.conv = { running: true, pct: 0, at: Date.now() }; save();
+  note('info', 'recording: converting', { title: r.title, mb: Math.round((r.bytes || 0) / 1048576) });
+  // Is the picture HEVC?  Apple's players want it marked hvc1 in an MP4.
+  var probe = cp.spawn(bin, ['-hide_banner', '-nostdin', '-i', r.parts[0]], { stdio: ['ignore', 'ignore', 'pipe'] }), info = '';
+  var pt = setTimeout(function () { try { probe.kill(); } catch (e) {} }, 20000);
+  probe.stderr.on('data', function (d) { if (info.length < 20000) info += d; });
+  probe.on('error', function () {});
+  var cover = '', nv = 0;
+  probe.on('close', function () {
+    clearTimeout(pt);
+    nv = (info.match(/Stream #0:\d+[^\n]*: Video: (?![^\n]*attached pic)/g) || []).length;
+    var hevc = /Video: hevc/.test(info);
+    if (!poster) return attempt(false, hevc);
+    // The cover needs ffmpeg to read the JPEG's size (its mjpeg decoder): our TV builds up to tb5 don't have it.
+    canCover(bin, function (yes) {
+      if (!yes) return attempt(false, hevc);
+      var cv = path.join(dir, '.' + base + '.cover.mkv'), cpp;
+      try { cpp = cp.spawn(bin, coverArgs(r.parts[0], poster, cv), { stdio: ['ignore', 'ignore', 'ignore'] }); } catch (e) { return attempt(false, hevc); }
+      var ct = setTimeout(function () { try { cpp.kill(); } catch (e) {} }, 20000);
+      cpp.on('error', function () {});
+      cpp.on('close', function (code) { clearTimeout(ct); if (code === 0 && fs.existsSync(cv)) cover = cv; attempt(false, hevc); });
+    });
+  });
+  function dropCover() { if (cover) { try { fs.unlinkSync(cover); } catch (e) {} cover = ''; } }
+  function attempt(mkv, hevc) {
+    if (!byId(r.id)) return dropCover();
+    var ext = mkv ? '.mkv' : '.mp4', tmp = path.join(dir, '.' + base + '.part' + ext), err = '', withCover = !mkv && !!cover;
+    r.conv.tmp = tmp; r.conv.as = mkv ? 'mkv' : 'mp4';
+    var fromFile = r.kind === 'mp4' ? r.parts[0] : '';
+    var p; try { p = cp.spawn('nice', ['-n', '10', bin].concat(convArgs(r, tmp, mkv, poster, hevc, fromFile, withCover ? cover : '', nv)), { stdio: [fromFile ? 'ignore' : 'pipe', 'ignore', 'pipe'] }); }
+    catch (e) { return end('the converter didn\'t start: ' + e.message); }
+    conv[r.id] = p;
+    p.stderr.on('data', function (d) { if (err.length < 4000) err += d; });
+    p.on('error', function (e) { err += e.message; });
+    var total = r.bytes || 1, sent = 0;
+    if (!fromFile) {
+      var files = r.parts.slice();
+      p.stdin.on('error', function () {});
+      (function next() {
+        var f = files.shift(); if (!f) return p.stdin.end();
+        var rs = fs.createReadStream(f);
+        rs.on('data', function (c) { sent += c.length; var pc = Math.min(99, Math.floor(sent * 100 / total)); if (pc !== r.conv.pct) { r.conv.pct = pc; } });
+        rs.on('error', function () { p.stdin.end(); });
+        rs.on('end', next);
+        rs.pipe(p.stdin, { end: false });
+      })();
+    }
+    p.on('close', function (code) {
+      delete conv[r.id];
+      if (!byId(r.id) || r.conv.cancelled) { try { fs.unlinkSync(tmp); } catch (e) {} return dropCover(); }
+      var size = 0; try { size = fs.statSync(tmp).size; } catch (e) {}
+      if (code !== 0 || size < 1024) {
+        try { fs.unlinkSync(tmp); } catch (e) {}
+        var why = err.trim().split('\n').pop().slice(0, 200) || 'ffmpeg stopped (' + code + ')';
+        // The cover may be what it refused: MP4 again without it, then MKV.
+        if (withCover) { note('info', 'recording: MP4 with its cover didn\'t work, without it', { title: r.title, e: why }); dropCover(); return attempt(false, hevc); }
+        if (!mkv) { note('info', 'recording: MP4 didn\'t take it, MKV instead', { title: r.title, e: why }); return attempt(true, hevc); }
+        dropCover();
+        return end('it couldn\'t be converted: ' + why);
+      }
+      // Someone is watching it: the swap waits until they stop (the TV's player would get the new file mid-way).
+      if (inUse(r.id)) { r.conv.pct = 99; r.conv.waiting = true; return setTimeout(function () { p.emit('close', 0); }, 5000); }
+      dropCover();
+      var final = path.join(dir, base + ext), n = 2;
+      while (fs.existsSync(final) && r.parts.indexOf(final) < 0 && n < 50) final = path.join(dir, base + ' (' + n++ + ')' + ext);
+      var olds = r.parts.slice();
+      // The new file first, then the old parts: a failure in between leaves both, never neither.
+      try { if (olds.indexOf(final) >= 0) fs.unlinkSync(final); fs.renameSync(tmp, final); } catch (e) { try { fs.unlinkSync(tmp); } catch (x) {} return end('the new file couldn\'t be put in place: ' + (e.code || e.message)); }
+      olds.forEach(function (f) { if (f !== final) { try { fs.unlinkSync(f); } catch (e) {} } });
+      r.parts = [final]; r.kind = mkv ? 'mkv' : 'mp4'; r.bytes = size;
+      r.conv = { done: r.kind, at: Date.now() };
+      // tidy's names follow the new extension.
+      r.tidied = ''; save(); tidy(r);
+      note('info', 'recording converted', { title: r.title, as: r.kind, mb: Math.round(size / 1048576) });
+    });
+  }
+  function end(why) { r.conv = { error: why, at: Date.now() }; save(); note('warn', 'recording: convert failed', { title: r.title, e: why }); }
+  return '';
+}
+
+/* ---------- the clock: scheduled ones start, recording ones end ---------- */
+function tick() {
+  var now = Date.now();
+  load().recs.forEach(function (r) {
+    if (r.status === 'scheduled' && r.start <= now && r.end > now) begin(r);
+    else if (r.status === 'scheduled' && r.end <= now) { r.status = 'missed'; r.error = 'TiviBro\'s helper wasn\'t running at that time'; save(); }
+    else if (r.status === 'recording' && r.end <= now) finish(r);
+    else if (r.status === 'recording' && !run[r.id]) begin(r);
+  });
+}
+function start(opts) {
+  logf = opts && opts.log || logf;
+  load();
+  // Pause buffers an earlier run left (TiviBro or the agent stopped with one open): cleared, they can't be resumed.
+  try { drives().forEach(function (d) { TS.clearAll(path.join(d.dir, FOLDER)); }); if (!AGENT) TS.clearAll(require('./storage').sub('pause')); } catch (e) {}
+  watchAgent();
+  if (!timer) { timer = setInterval(tick, TICK_MS); if (timer.unref) timer.unref(); }
+  setTimeout(tick, 500);
+}
+
+/* ---------- routes ---------- */
+function body(req, cb) {
+  var b = '', over = false;
+  req.on('data', function (c) { if (over) return; b += c; if (b.length > BODY_MAX) over = true; });
+  req.on('end', function () { if (over) return cb(new Error('too large')); try { cb(null, JSON.parse(b || '{}')); } catch (e) { cb(e); } });
+}
+function cleanMeta(m) {
+  if (!m || typeof m !== 'object') return null;
+  if (m.miss) return { miss: true, at: Date.now() };
+  var out = {}, url = function (u) { u = String(u || ''); return /^https:\/\/[^\s"']{1,500}$/.test(u) ? u : ''; };
+  ['title', 'year', 'genre', 'runtime', 'rating', 'kind'].forEach(function (k) { if (m[k] != null) out[k] = String(m[k]).slice(0, 120); });
+  out.plot = String(m.plot || '').slice(0, 1200);
+  ['poster', 'backdrop', 'backdropHd', 'logo'].forEach(function (k) { var u = url(m[k]); if (u) out[k] = u; });
+  out.at = Date.now();
+  return out;
+}
+function newId() { return 'r' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6); }
+function okUrl(u) { return /^http:\/\/127\.0\.0\.1:\d+\//.test(String(u || '')); }     // the relay only: no recording of arbitrary addresses
+function add(q, scheduled) {
+  var now = Date.now(), r = { id: newId(), url: String(q.url), alt: okUrl(q.alt) && q.alt !== q.url ? String(q.alt) : '', key: String(q.key || '').slice(0, 200), desc: String(q.desc || '').slice(0, 1500), ep: String(q.ep || '').slice(0, 40), logo: String(q.logo || '').slice(0, 500), title: String(q.title || q.channel || 'Recording').slice(0, 200), channel: String(q.channel || '').slice(0, 200),
+    start: scheduled ? +q.start : now, end: +q.end, status: 'scheduled', drive: q.drive ? String(q.drive) : '', dest: q.dest === 'share' ? 'share' : '', bytes: 0, parts: [],
+    // From a recording rule (app/js/recrules.js): the rule's id, and the episode it is (for "new episodes only").
+    rule: /^[a-z0-9]{1,40}$/i.test(String(q.rule || '')) ? String(q.rule) : '', epk: String(q.epk || '').slice(0, 200) };
+  load().recs.push(r); save();
+  if (!scheduled || r.start <= now) begin(r);
+  return r;
+}
+/* The recording as one file, its parts end to end (a recording split at 3.9 GB plays through), with Range.
+   ?part=n serves one part alone. */
+function serveFile(req, res, ALLOW, r, part) {
+  var all = (r.parts || []).slice();
+  /* On a WebDAV share, the part being sent now can't be read back yet (servers keep an upload aside until it's whole):
+     while it records, what's there is the parts already up, up to one part (10 minutes) behind.  A Windows share
+     writes into the file as it goes, so the part being written plays too, all but its last couple of MB (still on
+     their way in tivibro-smb and the pipe to it). */
+  var growing = r.status === 'recording' && run[r.id] && run[r.id].dav, grows = growing && Net(run[r.id].dav) === Rsmb;
+  if (growing && !grows) all = all.slice(0, -1);
+  var files = part != null && !isNaN(part) ? [all[part]].filter(Boolean) : all;
+  if (!files.length) return send(res, ALLOW, 404, { error: 'no such part' });
+  var sizes = [], size = 0;
+  var onShare = isDavPath(files[0]), base0 = part != null && !isNaN(part) ? +part : 0;
+  for (var i = 0; i < files.length; i++) {
+    // On the share: the sizes counted while it was sent (the part being sent now is still growing).
+    if (onShare) {
+      var ps = +(r.psize || [])[base0 + i] || 0;
+      if (grows && base0 + i === all.length - 1) ps = Math.max(0, ps - SMB_BEHIND);
+      sizes.push(ps); size += ps; continue;
+    }
+    try { var sz = fs.statSync(files[i]).size; sizes.push(sz); size += sz; } catch (e) { return send(res, ALLOW, 404, { error: 'a file is gone (the drive unplugged?)' }); }
+  }
+  if (!size) return send(res, ALLOW, 404, { error: 'nothing recorded yet' });
+  var m = /bytes=(\d*)-(\d*)/.exec(req.headers.range || ''), s = 0, en = size - 1, code = 200;
+  if (m) { s = m[1] ? +m[1] : Math.max(0, size - +m[2]); en = m[1] && m[2] ? Math.min(+m[2], size - 1) : size - 1; code = 206; }
+  if (s > en || s >= size) { res.writeHead(416, { 'Content-Range': 'bytes */' + size }); return res.end(); }
+  var h = { 'Content-Type': r.kind === 'mp4' ? 'video/mp4' : r.kind === 'mkv' ? 'video/x-matroska' : 'video/mp2t', 'Accept-Ranges': 'bytes', 'Content-Length': en - s + 1 };
+  // Being watched: a finished conversion waits until it isn't (convert, below), so the player never gets the new file
+  // in the middle of the old one.
+  var w = watched[r.id] = watched[r.id] || { n: 0, at: 0 }; w.n++; w.at = Date.now();
+  var left = false; function gone() { if (left) return; left = true; w.n--; w.at = Date.now(); }
+  res.on('close', gone); res.on('finish', gone);
+  if (code === 206) h['Content-Range'] = 'bytes ' + s + '-' + en + '/' + size;
+  for (var k in ALLOW) h[k] = ALLOW[k];
+  res.writeHead(code, h);
+  if (req.method === 'HEAD') return res.end();
+  // Each part's share of the range, in turn.
+  var at = 0, jobs = [];
+  for (var j = 0; j < files.length; j++) {
+    var a = Math.max(s, at), b = Math.min(en, at + sizes[j] - 1);
+    if (a <= b) jobs.push({ f: files[j], start: a - at, end: b - at });
+    at += sizes[j];
+  }
+  (function next() {
+    var jb = jobs.shift();
+    if (!jb) return res.end();
+    if (isDavPath(jb.f)) {
+      var gr = Net(davFor(r)).get(davFor(r), relOf(jb.f), jb.start, jb.end, function (e, sr) {
+        if (e || !sr || sr.statusCode >= 300) { if (sr) sr.resume(); return res.end(); }
+        sr.on('error', function () { res.end(); });
+        sr.on('end', next);
+        sr.pipe(res, { end: false });
+      });
+      res.on('close', function () { try { gr.abort(); } catch (e) {} });
+      return;
+    }
+    var rs = fs.createReadStream(jb.f, { start: jb.start, end: jb.end });
+    rs.on('error', function () { res.end(); });
+    rs.on('end', next);
+    rs.pipe(res, { end: false });
+  })();
+}
+/* ---------- the agent (rooted TVs) ---------- */
+/* Raised whenever record-agent.js or what it runs changes in a way an old agent would miss (2: it keeps the helper up
+   for the phone app; 3: recordings filed for media servers, Convert to MP4; 4: recording to a WebDAV share; 5: to a Windows share, and live pause there; 6: subtitle files on a USB drive; 7: a pause's redirected connection closed when it stops; 8: the USB partition to use, POST /record/drive).  The version can't tell: every alpha is 0.6.0 to the helper. */
+var AGENT_REV = 8;
+function agentUp(cb) {
+  var r = http.get({ hostname: '127.0.0.1', port: AGENT_PORT, path: '/record/ping', headers: { 'X-TiviBro-Ctl': agentKey() } }, function (res) {
+    var b = ''; res.on('data', function (d) { b += d; });
+    res.on('end', function () { var j = {}; try { j = JSON.parse(b); } catch (e) {} cb(res.statusCode === 200, res.statusCode, j); });
+  });
+  r.on('error', function () { cb(false); }); r.setTimeout(1500, function () { r.abort(); });
+}
+var agentRenewed = false;
+function ensureAgent(cb) {
+  agentUp(function (up, code, j) {
+    /* An agent from an older TiviBro (it keeps running through an update): replaced, once it isn't recording or
+       buffering, so its fixes (the helper watchdog) take effect.  code 403 below stops it first. */
+    if (up && j && (+j.rev || 1) < AGENT_REV && !j.busy && !agentRenewed) { agentRenewed = true; note('info', 'recording agent is an older one (' + (+j.rev || 1) + '): starting this one'); up = false; code = 403; }
+    if (up) return cb(true);
+    if (!lcall) return cb(false);
+    // No Homebrew Channel (a TV that isn't rooted): not asked again for 10 minutes.
+    if (agentNoUntil > Date.now()) return cb(false);
+    if (agentStarting) return agentStarting.push(cb);
+    agentStarting = [cb];
+    var done = function (ok) { var l = agentStarting || []; agentStarting = null; l.forEach(function (f) { f(ok); }); };
+    // One with another secret (its key file was lost): stopped first.  Then ours, in the background.
+    var pidf = '/media/developer/.tivibro-rec/agent.pid';
+    var cmd = (code === 403 ? 'kill $(cat ' + pidf + ') 2>/dev/null; sleep 1; ' : '') + 'TIVIBRO_REC_CTL=' + agentKey() + ' TIVIBRO_REC_NEEDED=' + shq(neededFile()) + ' nohup /usr/bin/node ' + shq(path.join(__dirname, 'record-agent.js')) + ' >/dev/null 2>&1 &';
+    lcall('luna://org.webosbrew.hbchannel.service/exec', { command: cmd }, function (r) {
+      var ok0 = r && r.returnValue !== false, tries = 0;
+      if (!ok0) { agentNoUntil = Date.now() + 600000; var s0 = 'not possible: ' + (r && (r.errorText || r.stderrString) || 'no Homebrew Channel'); if (s0 !== agentSaid) { agentSaid = s0; note('warn', 'recording agent ' + s0); } return done(false); }
+      (function wait() {
+        agentUp(function (up) {
+          if (up) { if (agentSaid !== 'up') { agentSaid = 'up'; note('info', 'recording agent started (root, for USB drives)'); } return done(true); }
+          if (++tries > 10) { agentSaid = 'did not start'; note('warn', 'recording agent did not start'); return done(false); }
+          setTimeout(wait, 300);
+        });
+      })();
+    });
+  });
+}
+// The request as it came, to the agent, and its answer back.
+function toAgent(req, res, ALLOW) {
+  var h = {}; for (var k in req.headers) h[k] = req.headers[k];
+  h['x-tivibro-ctl'] = agentKey();
+  var up = http.request({ hostname: '127.0.0.1', port: AGENT_PORT, path: req.url, method: req.method, headers: h }, function (ar) {
+    var oh = {}; for (var k2 in ar.headers) oh[k2] = ar.headers[k2];
+    for (var k3 in ALLOW) oh[k3] = ALLOW[k3];
+    res.writeHead(ar.statusCode, oh); ar.pipe(res);
+  });
+  up.on('error', function (e) { send(res, ALLOW, 502, { error: 'the recording agent didn\'t answer: ' + e.message }); });
+  req.pipe(up);
+}
+function handle(req, res, ALLOW, log) {
+  if (log) logf = log;
+  /* In the helper (jailed): its own drives when it sees any (a test, or a future webOS that shares them), else
+     the agent on a rooted TV, else the answer that there's no drive. */
+  if (!AGENT && !drives().length && lcall) {
+    req.pause();
+    return ensureAgent(function (ok) {
+      if (ok) return toAgent(req, res, ALLOW);            // pipe() resumes it
+      handleHere(req, res, ALLOW); req.resume();
+    });
+  }
+  handleHere(req, res, ALLOW);
+}
+function handleHere(req, res, ALLOW) {
+  var u = URL_.parse(req.url, true), p = u.pathname;
+  // rev: what the agent does (AGENT_REV), so a helper from a newer TiviBro restarts an old agent; busy: not while it records or buffers.
+  if (req.method === 'GET' && p === '/record/ping') return send(res, ALLOW, 200, { ok: true, agent: AGENT, rev: AGENT_REV,
+    busy: load().recs.some(function (r) { return r.status === 'recording'; }) || Object.keys(TS._sessions).some(function (k) { return !TS._sessions[k].stopped; }) });
+  if (req.method === 'GET' && p === '/record/drives') { var dv = drives(); return send(res, ALLOW, 200, { drives: dv, skipped: seen, uid: process.getuid ? process.getuid() : null, gids: process.getgroups ? process.getgroups() : null }); }
+  if (req.method === 'GET' && p === '/record/list') {
+    tick();
+    var dl = drives(), sp0 = dl.length ? space(dl[0].dir) : null;
+    var tg0 = target(); shareRoom(tg0);
+    return send(res, ALLOW, 200, { target: tg0 ? { type: tg0.type, name: tg0.name || '', host: tg0.type === 'smb' ? String(tg0.host || tg0.server || '') : (Dav.base(tg0) || { u: {} }).u.hostname || '', user: tg0.user || '', pause: tg0.pause !== false, freeMB: tg0.address === room.address ? room.freeMB : -1 } : null, recs: load().recs.map(pub), rules: load().rules || [], drive: sp0 ? { name: dl[0].name, freeMB: sp0.freeMB, totalMB: sp0.totalMB, low: sp0.freeMB >= 0 && sp0.freeMB < LOW_MB } : null, drives: dl.length > 1 ? dl.map(function (d) { return { name: d.name, freeMB: d.freeMB }; }) : undefined, pick: load().drive || '',
+      pauseHere: !dl.length && (!!tvRoom() || !!(pauseToShare() && tg0)), pauseShare: !dl.length && !!(pauseToShare() && tg0) });
+  }
+  var fm = /^\/record\/file\/([A-Za-z0-9]+)(?:\/[^\/]*)?$/.exec(p);       // "/rec.ts" after the id tells the player what it is
+  if (fm && (req.method === 'GET' || req.method === 'HEAD')) { var fr = byId(fm[1]); return fr ? serveFile(req, res, ALLOW, fr, u.query.part != null ? +u.query.part : null) : send(res, ALLOW, 404, { error: 'no such recording' }); }
+  if (p.indexOf('/record/ts/') === 0 && req.method !== 'POST') { if (TS.route(req, res, ALLOW, p, u.query, send) !== null) return; return send(res, ALLOW, 404, { error: 'no such route' }); }
+  if (req.method !== 'POST') return send(res, ALLOW, 404, { error: 'no such route' });
+  body(req, function (e, q) {
+    if (e) return send(res, ALLOW, 400, { error: 'bad request' });
+    // Live pause (timeshift.js): a buffer on the drive the player plays from.
+    if (p.indexOf('/record/ts/') === 0) {
+      TS.setup({ feed: Feed, freeMB: function (d) { return require('./storage')._freeMB(d); }, log: logf });
+      if (p === '/record/ts/start') {
+        if (!okUrl(q.url)) return send(res, ALLOW, 400, { error: 'not a relayed address' });
+        // Where the pause goes: a USB drive; else the network share chosen for recordings (hours, any TV); else a
+        // short one in the TV's own storage.
+        // A box's shared Movies folder takes only video files: pause goes to one of its other places.
+        var dv = drives().filter(function (d) { return !d.media; }), tgp = !dv.length && pauseToShare() ? target() : null;
+        var small = !dv.length && !tgp, where = dv.length ? folderOn(dv[0].dir) : tgp ? FOLDER : tvRoom();
+        if (!where) return send(res, ALLOW, 409, { error: 'Plug in a USB drive to pause live TV.', code: 'nodrive' });
+        var tsr = TS.post(p, q, where, small, tgp ? { t: tgp, M: Net(tgp) } : null);
+        return send(res, ALLOW, tsr.error && !tsr.id ? 500 : 200, tsr);
+      }
+      var tr = TS.post(p, q);
+      return tr ? send(res, ALLOW, tr.gone ? 404 : 200, tr) : send(res, ALLOW, 404, { error: 'no such route' });
+    }
+    /* Where to record without a USB drive (Settings > Recording > Record to): a WebDAV share or a Windows / Samba
+       share, its login kept here (the list file is 0600).  { type: 'webdav', address, user, pass, name, check },
+       { type: 'smb', server, host, share, folder, user, pass, domain, name, check } or { type: '' } to stop.
+       A login left out for the same share keeps the one saved (the app never gets it back to send again). */
+    // The USB partition to record to, by its name (empty: the first one webOS mounted).
+    if (p === '/record/drive') {
+      var nm = typeof q.name === 'string' ? q.name.slice(0, 200) : '';
+      if (nm && !drives().some(function (d) { return d.name === nm; })) return send(res, ALLOW, 404, { error: 'That drive isn\'t plugged in.' });
+      load().drive = nm; save();
+      note('info', 'recording: USB drive chosen', { drive: nm || 'the first' });
+      return send(res, ALLOW, 200, { ok: true, drives: drives() });
+    }
+    if (p === '/record/target') {
+      if (!q.type) { load().target = null; save(); return send(res, ALLOW, 200, { ok: true, target: null }); }
+      var was = load().target || {}, tg;
+      if (q.type === 'smb') {
+        tg = { type: 'smb', server: String(q.server || '').trim().slice(0, 260), host: String(q.host || '').trim().slice(0, 260), share: String(q.share || '').trim().slice(0, 80), folder: String(q.folder || '/').slice(0, 500),
+          user: String(q.user || '').slice(0, 200), pass: String(q.pass || '').slice(0, 200), domain: String(q.domain || '').slice(0, 100), name: String(q.name || '').slice(0, 80) };
+        if (!Rsmb.base(tg)) return send(res, ALLOW, 400, { error: 'Enter the server and the share.' });
+        tg.address = Rsmb.addressOf(tg);
+        if (q.keepLogin && was.address === tg.address) { tg.user = was.user || ''; tg.pass = was.pass || ''; tg.domain = was.domain || ''; }
+      } else {
+        if (q.type !== 'webdav' || !Dav.base(q)) return send(res, ALLOW, 400, { error: 'Enter the share\'s WebDAV address (http:// or https://).' });
+        tg = { type: 'webdav', address: String(q.address).slice(0, 500), user: String(q.user || '').slice(0, 200), pass: String(q.pass || '').slice(0, 200), name: String(q.name || '').slice(0, 80) };
+        if (q.keepLogin && was.address === tg.address) { tg.user = was.user || ''; tg.pass = was.pass || ''; }
+      }
+      tg.pause = q.pause === false || q.pause === 'false' ? false : was.address === tg.address && was.pause === false && q.pause == null ? false : true;
+      var keep = function () { load().target = tg; save(); send(res, ALLOW, 200, { ok: true, target: { type: tg.type, name: tg.name } }); };
+      if (!q.check) return keep();
+      return Net(tg).check(tg, FOLDER, function (e) { if (e) return send(res, ALLOW, 502, { error: 'Couldn\'t write to the share: ' + e.message }); note('info', 'recording: network share set', { name: tg.name }); keep(); });
+    }
+    /* Subtitle files on a USB drive, for Load a subtitle file in the player's Subtitles (subs.js): a folder's folders
+       and subtitle files, { path } empty for the drives themselves, then one file's text (3 MB at most, its
+       codepage worked out as for OpenSubtitles).  Only inside a drive TiviBro can see. */
+    if (p === '/record/subs/browse' || p === '/record/subs/get') {
+      var dvs = drives(), want = q.path ? path.resolve('/', String(q.path)) : '';
+      var inside = want && dvs.some(function (d) { return want === d.dir || want.indexOf(d.dir + '/') === 0; });
+      if (p === '/record/subs/browse') {
+        if (!want) return send(res, ALLOW, 200, { entries: dvs.map(function (d) { return { name: d.name, dir: true, path: d.dir }; }) });
+        if (!inside) return send(res, ALLOW, 404, { error: 'not on a USB drive' });
+        var names = []; try { names = fs.readdirSync(want); } catch (e) { return send(res, ALLOW, 404, { error: 'that folder is gone' }); }
+        var entries = [];
+        names.forEach(function (n) {
+          if (n.charAt(0) === '.') return;
+          var full = path.join(want, n), st; try { st = fs.statSync(full); } catch (e) { return; }
+          if (st.isDirectory() || /\.(srt|vtt|ass|ssa)$/i.test(n)) entries.push({ name: n, dir: st.isDirectory(), path: full });
+        });
+        return send(res, ALLOW, 200, { entries: entries.slice(0, 500) });
+      }
+      if (!inside || !/\.(srt|vtt|ass|ssa)$/i.test(want)) return send(res, ALLOW, 400, { error: 'not a subtitle file on a USB drive' });
+      var buf; try { var fd = fs.openSync(want, 'r'), b = new Buffer(Math.min(fs.fstatSync(fd).size, 3 * 1048576)); fs.readSync(fd, b, 0, b.length, 0); fs.closeSync(fd); buf = b; }
+      catch (e) { return send(res, ALLOW, 404, { error: 'couldn\'t read it' }); }
+      return send(res, ALLOW, 200, { text: require('./subtitles')._test.decode(buf, String(q.lang || '')) });
+    }
+    // Live pause on the share on or off, keeping the share and its login as they are.
+    if (p === '/record/target/pause') {
+      var tp = load().target; if (!tp) return send(res, ALLOW, 404, { error: 'no network share chosen' });
+      tp.pause = !!q.on; save(); return send(res, ALLOW, 200, { ok: true, pause: tp.pause });
+    }
+    if (p === '/record/start' || p === '/record/schedule') {
+      if (!okUrl(q.url)) return send(res, ALLOW, 400, { error: 'not a relayed address' });
+      if (!(+q.end > Date.now())) return send(res, ALLOW, 400, { error: 'it ends in the past' });
+      if (p === '/record/schedule' && !(+q.start > 0)) return send(res, ALLOW, 400, { error: 'no start time' });
+      if (!drives().length && !target()) return send(res, ALLOW, 409, { error: 'Plug in a USB drive, or choose a network share in Settings > Recording, to record to.', code: 'nodrive' });
+      return send(res, ALLOW, 200, pub(add(q, p === '/record/schedule')));
+    }
+    /* Recording rules: { op: 'save', rule, reset } adds or changes one; { op: 'delete', id, cancel } removes it.
+       cancel, and reset (a rule changed, so the app schedules again): its recordings still to come go from the list
+       (they hold no files).  Answers with every rule. */
+    if (p === '/record/rule') {
+      var st0 = load(); st0.rules = st0.rules || [];
+      var unplan = function (id) { st0.recs = st0.recs.filter(function (x) { return !(x.rule === id && x.status === 'scheduled'); }); };
+      if (q.op === 'save') {
+        var nr = cleanRule(q.rule); if (!nr) return send(res, ALLOW, 400, { error: 'not a recording rule' });
+        if (!st0.rules.some(function (x) { return x.id === nr.id; }) && st0.rules.length >= 100) return send(res, ALLOW, 409, { error: 'That\'s 100 rules already.' });
+        st0.rules = st0.rules.filter(function (x) { return x.id !== nr.id; }).concat([nr]);
+        if (q.reset) unplan(nr.id);
+        note('info', 'recording rule saved', { kind: nr.kind, title: nr.title });
+      } else if (q.op === 'delete') {
+        var rid = String(q.id || '');
+        st0.rules = st0.rules.filter(function (x) { return x.id !== rid; });
+        if (q.cancel) unplan(rid);
+        note('info', 'recording rule removed');
+      } else return send(res, ALLOW, 400, { error: 'bad op' });
+      save();
+      return send(res, ALLOW, 200, { ok: true, rules: st0.rules });
+    }
+    var r = byId(String(q.id || ''));
+    if (!r) return send(res, ALLOW, 404, { error: 'no such recording' });
+    if (p === '/record/stop') {
+      if (r.status === 'scheduled') { r.status = 'cancelled'; save(); }
+      else if (r.status === 'recording') { r.end = Date.now(); finish(r); }
+      return send(res, ALLOW, 200, pub(r));
+    }
+    // What TMDB knows about it (the app asks, with your token): poster, backdrop, plot, year, genre, rating.
+    if (p === '/record/meta') { r.meta = cleanMeta(q.meta); save(); tidy(r); return send(res, ALLOW, 200, pub(r)); }
+    if (p === '/record/convert') { var cw = convert(r); return cw ? send(res, ALLOW, 409, { error: cw }) : send(res, ALLOW, 200, pub(r)); }
+    if (p === '/record/delete') { drop(r); return send(res, ALLOW, 200, { ok: true }); }
+    send(res, ALLOW, 404, { error: 'no such route' });
+  });
+}
+
+/* A recording and its files gone (Delete, or a rule's "keep the last N"): on the share, or the drive with the folders
+   it leaves empty (a show's poster.jpg alone counts as nothing). */
+function drop(r) {
+  halt(r);
+  if (isDav(r)) {
+    var dt = davFor(r), ddir = {};
+    (r.parts || []).concat(sides(r)).forEach(function (f) { if (!isDavPath(f)) return; ddir[path.dirname(relOf(f))] = 1; Net(dt).del(dt, relOf(f), function () {}); });
+    setTimeout(function () { Object.keys(ddir).forEach(function (d) { davPrune(dt, d); }); }, 1500);
+  } else {
+    if (conv[r.id]) { r.conv.cancelled = true; try { conv[r.id].kill('SIGKILL'); } catch (x) {} }
+    if (r.conv && r.conv.tmp) { try { fs.unlinkSync(r.conv.tmp); } catch (x) {} }
+    var droot = r.parts && r.parts[0] ? rootOf(r.parts[0]) : '', ddirs = {};
+    (r.parts || []).concat(sides(r)).forEach(function (f) { ddirs[path.dirname(f)] = 1; try { fs.unlinkSync(f); } catch (x) {} });
+    Object.keys(ddirs).forEach(function (d) { try { var l = fs.readdirSync(d); if (l.length === 1 && l[0] === 'poster.jpg') fs.unlinkSync(path.join(d, 'poster.jpg')); } catch (x) {} prune(d, droot); });
+  }
+  state.recs = state.recs.filter(function (x) { return x !== r; }); save();
+}
+
+module.exports = { handle: handle, start: start, drives: drives, dueUntil: dueUntil, dueNext: dueNext, setCall: setCall, _tick: tick, _reset: function () { TS._stopAll(); Object.keys(run).forEach(function (k) { halt(byId(k) || { id: k }); }); state = null; }, _nameFor: nameFor, _libPlace: libPlace, _tidy: tidy, _convArgs: convArgs, _keepOnly: keepOnly };
