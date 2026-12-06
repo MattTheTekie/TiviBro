@@ -101,7 +101,7 @@ jobs:
           const fs = require("fs");
           const p = require("./package.json");
           const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
-          const match = changelog.match(/^## (\\d+\\.\\d+\\.\\d+) \\(alpha (\\d+),/m);
+          const match = changelog.match(/^## (\d+\.\d+\.\d+) \(alpha (\d+),/m);
           if (!p.version || !match || match[1] !== p.version) {
             console.error("Could not match package.json version to the latest alpha entry in CHANGELOG.md");
             process.exit(1);
