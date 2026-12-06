@@ -76,6 +76,13 @@ class TvActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 assets.shouldInterceptRequest(request.url)
+
+            override fun onPageFinished(view: WebView, url: String) {
+                super.onPageFinished(view, url)
+                if (box.isLowRamDevice()) {
+                    view.evaluateJavascript("document.documentElement.classList.add('tivibro-lowram')", null)
+                }
+            }
         }
         /* DRM: a WebView refuses Widevine/PlayReady (EME's requestMediaKeySystemAccess fails with "Key system access
            denied") unless the app grants RESOURCE_PROTECTED_MEDIA_ID.  Grant that one resource, and only to the app's
