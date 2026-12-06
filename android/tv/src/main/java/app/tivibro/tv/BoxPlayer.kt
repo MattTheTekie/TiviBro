@@ -51,6 +51,10 @@ import org.json.JSONObject
  */
 @OptIn(UnstableApi::class)
 class BoxPlayer(private val activity: android.app.Activity, private val root: FrameLayout, private val web: WebView) {
+    // RK3229-class boxes commonly report themselves as low-RAM devices. Reduce periodic bridge work and
+    // the default video buffer on those boxes; explicit user buffer choices still take precedence.
+    private val lowRamDevice = (activity.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice
+
     companion object {
         /** Multiview's other boxes as video at once (the box with sound is the main player): three makes four boxes, and
          *  one more for the moment a swap keeps the old box moving while the new one starts. */
@@ -158,8 +162,9 @@ class BoxPlayer(private val activity: android.app.Activity, private val root: Fr
         }
         /* How much video is kept ahead (Media3's defaults are Normal): Smaller starts sooner, Larger rides out a shaky
            connection.  Milliseconds: least kept, most kept, before starting, before going on after running dry. */
-        val load = when (box.optString("buffer")) {
-            "small" -> DefaultLoadControl.Builder().setBufferDurationsMs(15000, 30000, 1000, 2000).build()
+        val bufferMode = box.optString("buffer").ifEmpty { if (lowRamDevice) "small" else "normal" }
+        val load = when (bufferMode) {
+            "small" -> DefaultLoadControl.Builder().setBufferDurationsMs(10000, 20000, 1000, 1500).build()
             "large" -> DefaultLoadControl.Builder().setBufferDurationsMs(60000, 120000, 4000, 8000).build()
             else -> DefaultLoadControl()
         }
@@ -475,6 +480,6 @@ class BoxPlayer(private val activity: android.app.Activity, private val root: Fr
             .put("w", Math.round(p.videoSize.width * p.videoSize.pixelWidthHeightRatio)).put("h", p.videoSize.height).put("rate", p.playbackParameters.speed.toDouble())
             .put("win", if (dur == C.TIME_UNSET || dur <= 0) 0.0 else dur / 1000.0)
             .put("audio", audio).put("text", text).put(if (textPick.isEmpty()) "cc" else "sub", ccJson()).put("ccTrack", ccPicked).put("err", error).put("errCode", errorCode).toString()
-        main.postDelayed(ticker, 200)
+        main.postDelayed(ticker, if (lowRamDevice) 500 else 200)
     }
 }
