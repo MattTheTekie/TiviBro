@@ -183,6 +183,11 @@ class BoxPlayer(private val activity: android.app.Activity, private val root: Fr
         /* Tunneled playback: the video chip keeps picture and sound together.  Not while the box's effects shape the
            sound (BoxSound works on the player's own audio session). */
         val selector = DefaultTrackSelector(ctx)
+        if (lowRamDevice) {
+            // Prefer an adaptive 720p/30 rendition when the stream offers one; avoid asking the RK3229
+            // decoder and memory bandwidth to handle unnecessary 1080p/4K frames.
+            selector.setParameters(selector.buildUponParameters().setMaxVideoSize(1280, 720).setMaxVideoFrameRate(30))
+        }
         if (box.optBoolean("tunnel") && !shaping) selector.setParameters(selector.buildUponParameters().setTunnelingEnabled(true))
         /* Closed captions inside an MPEG-TS stream (most IPTV): the extractor exposes them only when told to look for
            them (seen on the Shield: a US channel's CEA-608 captions, which the page's own demuxer found, never showed). */
