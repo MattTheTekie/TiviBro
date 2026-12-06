@@ -60,6 +60,8 @@ class BoxPlayer(private val activity: android.app.Activity, private val root: Fr
     // RK3229's shared RAM and decoder budget are too small for simultaneous full-resolution tile players.
     private val maxConcurrentTiles = if (lowRamDevice) 0 else MAX_TILES
 
+    fun isLowRamDevice(): Boolean = lowRamDevice
+
     companion object {
         /** Multiview's other boxes as video at once (the box with sound is the main player): three makes four boxes, and
          *  one more for the moment a swap keeps the old box moving while the new one starts. */
