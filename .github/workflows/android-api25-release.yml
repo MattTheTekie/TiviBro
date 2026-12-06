@@ -1,9 +1,10 @@
 name: Android 7.1 auto-sync and release
 
 on:
-  # Check for upstream changes once a day, and allow a manual run.
+  # GitHub cron is UTC. Run at both possible UTC midnights and gate on
+  # America/New_York so this follows EST/EDT daylight-saving changes.
   schedule:
-    - cron: '17 8 * * *'
+    - cron: '0 4,5 * * *'
   workflow_dispatch:
   push:
     branches: [main, android-7.1-api25]
@@ -32,8 +33,21 @@ jobs:
           ref: android-7.1-api25
           fetch-depth: 0
 
+      - name: Check Eastern midnight
+        id: eastern
+        if: github.event_name == 'schedule'
+        run: |
+          local_time="$(TZ=America/New_York date +'%H:%M')"
+          echo "Eastern local time: $local_time"
+          if [ "$local_time" = "00:00" ]; then
+            echo "is_midnight=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "is_midnight=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Pull latest main into API 25 branch
         id: sync
+        if: github.event_name != 'schedule' || steps.eastern.outputs.is_midnight == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
