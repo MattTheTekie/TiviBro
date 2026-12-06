@@ -9,7 +9,7 @@ on:
     branches: [main, android-7.1-api25]
     paths:
       - 'android/**'
-      - 'service/companion.js'
+      - 'service/**'
       - 'app/**'
       - 'package.json'
       - '.github/workflows/android-api25-release.yml'
@@ -92,7 +92,7 @@ jobs:
           else
             echo "::notice::Release keystore not configured; APKs will use the repository's debug signing key."
           fi
-          gradle --no-daemon assembleRelease
+          gradle assembleRelease
           mkdir -p ../dist-apk
           cp app/build/outputs/apk/release/app-release.apk "../dist-apk/tivibro-phone-${{ steps.version.outputs.name }}.apk"
 
