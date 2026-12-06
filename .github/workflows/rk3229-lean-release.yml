@@ -1,0 +1,91 @@
+name: RK3229 lean Android TV release
+
+on:
+  push:
+    branches: [rk3229-lean]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: rk3229-lean-release
+  cancel-in-progress: false
+
+jobs:
+  build-release:
+    name: Build 32-bit low-RAM Android TV APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out RK3229 branch
+        uses: actions/checkout@v4
+        with:
+          ref: rk3229-lean
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Read upstream source version
+        id: version
+        run: |
+          node <<'NODE' >> "$GITHUB_OUTPUT"
+          const fs = require("fs");
+          const p = require("./package.json");
+          const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
+          const match = changelog.match(/^## (\\d+\\.\\d+\\.\\d+) \\(alpha (\\d+),/m);
+          if (!p.version || !match || match[1] !== p.version) {
+            console.error("Could not match package.json version to latest CHANGELOG alpha entry");
+            process.exit(1);
+          }
+          console.log("name=" + match[1] + "-rk3229." + match[2]);
+          console.log("tag=rk3229-api25-" + match[1] + "-alpha." + match[2]);
+          NODE
+
+      - name: Build 32-bit Android TV APK
+        working-directory: android
+        env:
+          TB_TV: '1'
+          TB_TV_ABIS: armeabi-v7a
+          TB_VERSION_NAME: ${{ steps.version.outputs.name }}
+          TB_VERSION_CODE: ${{ github.run_number }}
+          TB_KEYSTORE_B64: ${{ secrets.TB_KEYSTORE_B64 }}
+          TB_KEYSTORE_PASS: ${{ secrets.TB_KEYSTORE_PASS }}
+          TB_KEY_ALIAS: ${{ secrets.TB_KEY_ALIAS }}
+          TB_KEY_PASS: ${{ secrets.TB_KEY_PASS }}
+        run: |
+          if [ -n "$TB_KEYSTORE_B64" ]; then
+            printf '%s' "$TB_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export TB_KEYSTORE="$RUNNER_TEMP/release.jks"
+          else
+            echo "::notice::Release keystore not configured; APK will use the project's fallback signing."
+          fi
+          export TB_VERSION_CODE=$((200000 + GITHUB_RUN_NUMBER))
+          gradle --no-daemon assembleRelease
+          mkdir -p ../dist-rk3229
+          cp app/build/outputs/apk/release/app-release.apk "../dist-rk3229/tivibro-rk3229-${{ steps.version.outputs.name }}.apk"
+          ls -lh ../dist-rk3229
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tivibro-rk3229-${{ steps.version.outputs.name }}
+          path: dist-rk3229/*.apk
+          retention-days: 30
+
+      - name: Publish RK3229 prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" dist-rk3229/*.apk \\
+            --repo "${{ github.repository }}" \\
+            --prerelease \\
+            --title "TiviBro RK3229 / Android 7.1 - ${{ steps.version.outputs.name }}" \\
+            --notes "32-bit armeabi-v7a Android TV build with low-RAM playback defaults. Built from the dedicated rk3229-lean branch. This is an experimental device-tuned release."
