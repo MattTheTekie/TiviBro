@@ -57,6 +57,8 @@ jobs:
             echo "API 25 branch already contains the latest main commit."
             if [ "$GITHUB_EVENT_NAME" = "schedule" ]; then changed=false; fi
           else
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
             git merge --no-edit origin/main
             git push origin HEAD:android-7.1-api25
           fi
