@@ -25,7 +25,7 @@ android {
     ndkVersion = "27.2.12479018"
 
     defaultConfig {
-        minSdk = 26
+        minSdk = 25
         consumerProguardFiles("consumer-rules.pro")
         // Phones and boxes are ARM; x86_64 is for the Android TV emulator.  TB_TV_ABIS (comma separated) narrows it,
         // for a smaller test APK.
