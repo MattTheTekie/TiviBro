@@ -53,7 +53,10 @@ import org.json.JSONObject
 class BoxPlayer(private val activity: android.app.Activity, private val root: FrameLayout, private val web: WebView) {
     // RK3229-class boxes commonly report themselves as low-RAM devices. Reduce periodic bridge work and
     // the default video buffer on those boxes; explicit user buffer choices still take precedence.
-    private val lowRamDevice = (activity.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice
+    private val lowRamDevice =
+        (activity.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice ||
+            listOf(android.os.Build.MODEL, android.os.Build.DEVICE, android.os.Build.HARDWARE, android.os.Build.BOARD, android.os.Build.PRODUCT)
+                .any { it.contains("rk3229", ignoreCase = true) }
 
     companion object {
         /** Multiview's other boxes as video at once (the box with sound is the main player): three makes four boxes, and
