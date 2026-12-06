@@ -40,6 +40,9 @@ jobs:
           # sufficient here because upstream is already in this fork's history.
           cp .github/workflows/upstream-api25-release.yml "$RUNNER_TEMP/upstream-api25-release.yml"
           git read-tree --reset -u upstream/main
+          # Keep this automation as the only workflow in the fork. Mirroring
+          # upstream workflow files would require a separate PAT with workflow permission.
+          rm -rf .github/workflows
           mkdir -p .github/workflows
           cp "$RUNNER_TEMP/upstream-api25-release.yml" .github/workflows/upstream-api25-release.yml
           git add -A
