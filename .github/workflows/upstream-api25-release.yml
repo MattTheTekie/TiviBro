@@ -1,0 +1,148 @@
+name: Upstream sync, API 25 patch, and Android releases
+
+on:
+  schedule:
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: upstream-api25-release
+  cancel-in-progress: false
+
+jobs:
+  sync-build-release:
+    name: Sync upstream, patch API 25, build and publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out fork main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: true
+
+      - name: Configure Git and sync upstream main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream https://github.com/ohmybahgosh/TiviBro.git
+          git fetch origin main
+          git fetch upstream main
+          git switch main
+          git merge --no-edit upstream/main
+
+      - name: Apply Android 7.1 API 25 compatibility patch
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+          files = [
+              Path("android/app/build.gradle.kts"),
+              Path("android/tv/build.gradle.kts"),
+          ]
+          for path in files:
+              if not path.is_file():
+                  raise SystemExit(f"Required Gradle file missing: {path}")
+              text = path.read_text()
+              pattern = re.compile(r"(?m)^(\s*minSdk\s*=\s*)\d+(\s*(?:#.*)?$)")
+              updated, count = pattern.subn(r"\g<1>25\g<2>", text)
+              if count != 1:
+                  raise SystemExit(f"Expected exactly one minSdk declaration in {path}; found {count}")
+              path.write_text(updated)
+              print(f"{path}: minSdk = 25")
+          PY
+          git add android/app/build.gradle.kts android/tv/build.gradle.kts
+          if ! git diff --cached --quiet; then
+            git commit -m "Restore Android 7.1 API 25 support"
+          fi
+
+      - name: Push synced and patched main to fork
+        run: git push origin HEAD:main
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Set release version
+        id: version
+        run: |
+          base="$(node -p 'require("./package.json").version')"
+          version="${base}-api25.${GITHUB_RUN_NUMBER}"
+          tag="api25-v${base}-run${GITHUB_RUN_NUMBER}"
+          echo "name=${version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Build phone release APK
+        working-directory: android
+        env:
+          TB_VERSION_NAME: ${{ steps.version.outputs.name }}
+          TB_VERSION_CODE: ${{ github.run_number }}
+          TB_KEYSTORE_B64: ${{ secrets.TB_KEYSTORE_B64 }}
+          TB_KEYSTORE_PASS: ${{ secrets.TB_KEYSTORE_PASS }}
+          TB_KEY_ALIAS: ${{ secrets.TB_KEY_ALIAS }}
+          TB_KEY_PASS: ${{ secrets.TB_KEY_PASS }}
+        run: |
+          if [ -n "$TB_KEYSTORE_B64" ]; then
+            printf '%s' "$TB_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export TB_KEYSTORE="$RUNNER_TEMP/release.jks"
+          else
+            echo "::notice::Release keystore not configured; APK will use the project's configured fallback signing."
+          fi
+          gradle assembleRelease
+          mkdir -p ../dist-apk
+          cp app/build/outputs/apk/release/app-release.apk "../dist-apk/tivibro-phone-${{ steps.version.outputs.name }}.apk"
+
+      - name: Build Android TV release APK
+        working-directory: android
+        env:
+          TB_VERSION_NAME: ${{ steps.version.outputs.name }}
+          TB_VERSION_CODE: ${{ github.run_number }}
+          TB_TV: '1'
+          TB_TV_ABIS: arm64-v8a,armeabi-v7a
+          TB_KEYSTORE_B64: ${{ secrets.TB_KEYSTORE_B64 }}
+          TB_KEYSTORE_PASS: ${{ secrets.TB_KEYSTORE_PASS }}
+          TB_KEY_ALIAS: ${{ secrets.TB_KEY_ALIAS }}
+          TB_KEY_PASS: ${{ secrets.TB_KEY_PASS }}
+        run: |
+          if [ -n "$TB_KEYSTORE_B64" ]; then
+            printf '%s' "$TB_KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.jks"
+            export TB_KEYSTORE="$RUNNER_TEMP/release.jks"
+          fi
+          export TB_VERSION_CODE=$((100000 + GITHUB_RUN_NUMBER))
+          gradle --no-daemon assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk "../dist-apk/tivibro-tv-${{ steps.version.outputs.name }}.apk"
+          ls -lh ../dist-apk
+
+      - name: Upload APK artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tivibro-api25-${{ steps.version.outputs.name }}
+          path: dist-apk/*.apk
+          retention-days: 30
+
+      - name: Publish GitHub prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ steps.version.outputs.tag }}" dist-apk/*.apk \
+            --repo "${{ github.repository }}" \
+            --prerelease \
+            --title "TiviBro Android 7.1 - ${{ steps.version.outputs.name }}" \
+            --notes "Automated Android 7.1 (API 25) build. Synced from ohmybahgosh/TiviBro main, patched for API 25, and built for phone and Android TV."
