@@ -91,22 +91,38 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Set release version from package.json
+      - name: Set release version from upstream changelog
         id: version
         run: |
-          base="$(node -e 'const p=require("./package.json"); if (!p.version) process.exit(1); process.stdout.write(p.version)')"
-          if ! [[ "$base" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-            echo "::error::Invalid package.json version: $base"
+          # Upstream's changelog identifies each source release as, for example,
+          # "0.6.0 (alpha 285, YYYY-MM-DD)". The alpha number changes with each
+          # source release; package.json alone does not identify that release.
+          readarray -t source_version < <(node <<'NODE'
+          const fs = require("fs");
+          const p = require("./package.json");
+          const changelog = fs.readFileSync("CHANGELOG.md", "utf8");
+          const match = changelog.match(/^## (\\d+\\.\\d+\\.\\d+) \\(alpha (\\d+),/m);
+          if (!p.version || !match || match[1] !== p.version) {
+            console.error("Could not match package.json version to the latest alpha entry in CHANGELOG.md");
+            process.exit(1);
+          }
+          console.log(match[1]);
+          console.log(match[2]);
+          NODE
+          )
+          base="${source_version[0]}"
+          alpha="${source_version[1]}"
+          if [ -z "$base" ] || [ -z "$alpha" ]; then
+            echo "::error::Could not determine the upstream source release version"
             exit 1
           fi
-          # Keep the upstream app version intact; add API-25 build metadata to
-          # the APK version name and use the upstream version in the release tag.
-          version="${base}-api25.${GITHUB_RUN_NUMBER}"
-          tag="api25-${base}-run${GITHUB_RUN_NUMBER}-attempt${GITHUB_RUN_ATTEMPT}"
+          version="${base}-api25.${alpha}"
+          tag="api25-${base}-alpha.${alpha}"
           echo "base=${base}" >> "$GITHUB_OUTPUT"
+          echo "alpha=${alpha}" >> "$GITHUB_OUTPUT"
           echo "name=${version}" >> "$GITHUB_OUTPUT"
           echo "tag=${tag}" >> "$GITHUB_OUTPUT"
-          echo "Using upstream package.json version: ${base}"
+          echo "Using upstream source release: ${base} alpha ${alpha}"
 
       - name: Build phone release APK
         working-directory: android
