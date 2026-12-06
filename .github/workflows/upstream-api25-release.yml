@@ -36,7 +36,13 @@ jobs:
           git fetch origin main
           git fetch upstream main
           git switch main
-          git merge --no-edit upstream/main
+          # Rebuild the tracked source tree from upstream. A normal merge is not
+          # sufficient here because upstream is already in this fork's history.
+          cp .github/workflows/upstream-api25-release.yml "$RUNNER_TEMP/upstream-api25-release.yml"
+          git read-tree --reset -u upstream/main
+          mkdir -p .github/workflows
+          cp "$RUNNER_TEMP/upstream-api25-release.yml" .github/workflows/upstream-api25-release.yml
+          git add -A
 
       - name: Apply Android 7.1 API 25 compatibility patch
         run: |
