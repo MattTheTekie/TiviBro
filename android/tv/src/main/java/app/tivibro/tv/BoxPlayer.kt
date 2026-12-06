@@ -57,6 +57,8 @@ class BoxPlayer(private val activity: android.app.Activity, private val root: Fr
         (activity.getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager).isLowRamDevice ||
             listOf(android.os.Build.MODEL, android.os.Build.DEVICE, android.os.Build.HARDWARE, android.os.Build.BOARD, android.os.Build.PRODUCT)
                 .any { it.contains("rk3229", ignoreCase = true) }
+    // RK3229's shared RAM and decoder budget are too small for simultaneous full-resolution tile players.
+    private val maxConcurrentTiles = if (lowRamDevice) 0 else MAX_TILES
 
     companion object {
         /** Multiview's other boxes as video at once (the box with sound is the main player): three makes four boxes, and
@@ -167,7 +169,12 @@ class BoxPlayer(private val activity: android.app.Activity, private val root: Fr
            connection.  Milliseconds: least kept, most kept, before starting, before going on after running dry. */
         val bufferMode = box.optString("buffer").ifEmpty { if (lowRamDevice) "small" else "normal" }
         val load = when (bufferMode) {
-            "small" -> DefaultLoadControl.Builder().setBufferDurationsMs(10000, 20000, 1000, 1500).build()
+            // Lower startup delay and cap memory used by the main video buffer on low-memory boxes.
+            "small" -> DefaultLoadControl.Builder()
+                .setBufferDurationsMs(5000, 12000, 750, 1250)
+                .setTargetBufferBytes(16 * 1024 * 1024)
+                .setPrioritizeTimeOverSizeThresholds(false)
+                .build()
             "large" -> DefaultLoadControl.Builder().setBufferDurationsMs(60000, 120000, 4000, 8000).build()
             else -> DefaultLoadControl()
         }
@@ -296,7 +303,7 @@ class BoxPlayer(private val activity: android.app.Activity, private val root: Fr
     fun tileOpen(id: String, url: String, opts: String) {
         tileStop(id)
         // No room: said in its state, so the page shows that box as pictures instead of a box that stays black.
-        if (tiles.size >= MAX_TILES) { refused.add(id); return }
+        if (tiles.size >= maxConcurrentTiles) { refused.add(id); return }
         val o = try { JSONObject(opts) } catch (e: Exception) { JSONObject() }
         val http = DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(15000).setReadTimeoutMs(20000)
         o.optString("ua").takeIf { it.isNotEmpty() }?.let { http.setUserAgent(it) }
@@ -483,6 +490,8 @@ class BoxPlayer(private val activity: android.app.Activity, private val root: Fr
             .put("w", Math.round(p.videoSize.width * p.videoSize.pixelWidthHeightRatio)).put("h", p.videoSize.height).put("rate", p.playbackParameters.speed.toDouble())
             .put("win", if (dur == C.TIME_UNSET || dur <= 0) 0.0 else dur / 1000.0)
             .put("audio", audio).put("text", text).put(if (textPick.isEmpty()) "cc" else "sub", ccJson()).put("ccTrack", ccPicked).put("err", error).put("errCode", errorCode).toString()
-        main.postDelayed(ticker, if (lowRamDevice) 500 else 200)
+        // This snapshot walks every audio/subtitle track and serializes JSON; avoid doing it five times a second
+        // on small ARM cores. Player events still refresh it immediately when playback state changes.
+        main.postDelayed(ticker, if (lowRamDevice) 1000 else 200)
     }
 }
