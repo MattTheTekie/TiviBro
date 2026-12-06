@@ -4,13 +4,39 @@
 
 <!-- Start each headline with where it applies: [All], [LG webOS], [Android TV], [Phone app] or [Website].  The release notes group by it. -->
 
-- **[Website] The stats page's numbers no longer go down**: two TVs counting at the same moment could lose one, so a total could drop between two looks.  Each count is now kept on its own.  Today's cards say "Yesterday: 87" beside each number.
-
-## 0.6.0 (alpha 281, 2026-12-05)
+## 0.6.0 (alpha 285, 2026-12-06)
 
 Pre-release: expect rough edges, and keep a backup before installing.
 
-### New in alpha 281
+### New in alpha 285
+
+- **[LG webOS] No playlist form or blank screen when the helper starts late**: right after an update the network helper can take a moment to come back, and a Stalker portal (and the channels kept on the TV) need it.  TiviBro opened the playlist's form instead, and Back from it left a blank screen.  It now waits for the helper and opens the playlist, and if the helper doesn't come back it offers Try again rather than the form.
+- **[Android TV] No white flash on the first channel**: the first channel after opening TiviBro could flash white for a moment as the picture started.  The screen behind the page is black from the start now.
+- **[All] No white flash as a screensaver look comes on**: a drawn look (Sunrise from space, the Earth, the glow) could flash white as it started.  It now fades in on black, once its first frames are drawn.
+### In alpha 284
+
+- **[LG webOS] A failed update download says why in a line**: when the Homebrew Channel couldn't download an update, Settings > System showed its whole download address, two dozen lines long, with the reason out of sight.  It now names the server and the reason (timed out, blocked by the network, connection cut).
+- **[LG webOS] Updates install on networks that block GitHub's download server**: when the Homebrew Channel can't reach it (its download timed out every time on one provider's network), TiviBro's network helper downloads the update instead, through the DNS chosen in TiviBro, checks it against the signed checksum, and the Channel installs it from the TV.
+- **[All] Try TiviBro without a provider**: the first screen has **Try the demo playlist**, six made-up channels with a guide, so you can look around before adding your own.  It also says plainly that TiviBro provides no channels of its own.
+### In alpha 283
+
+- **[All] Ten streaming-app colour themes**: Settings > Appearance > Theme has Binge Red, Lime Stream, Castle Night, River Blue, Ultra Blue, Tube Red, Plumage, Summit, Crunch Orange and Popcorn, each in the colours of a well-known streaming app.
+- **[All] A bigger TiviBro logo on black when it starts**: the launch picture and the loading screen show the logo larger, on black.
+- **[Android TV] Colour themes stay while a channel plays on a box**: with the box's own player, the screen around the picture turned black as soon as a channel started, so a theme like Nord lost its colours.  The theme's colour now stays everywhere but the picture.
+- **[Android TV] Updating a box from TiviBro finishes on its own**: the first update asks Android to let TiviBro install apps, and Android closes TiviBro when that is turned on.  It no longer counts that as a crash and asks to send a report, and the update carries on by itself when TiviBro is opened again.  After installing, TiviBro opens again by itself where the box allows it (Android 9 and older, or with Display over other apps on for TiviBro).  On Android 10 and later the first update asks whether TiviBro may do that, and opens the box's Display over other apps page if you say yes.  Settings > System no longer says "Installed.  Restarting…" in the new version.
+- **[All] Screensaver videos you don't use no longer take up storage**: the space station, northern lights and nebula looks stayed on the TV or box after the look or the whole screensaver was turned off (about 60 MB).  They are now deleted by themselves, and downloaded again if the look is turned back on.
+
+### In alpha 282
+
+- **[All] Reloading the channels reloads movies and shows too**: on an Xtream Codes account or a Stalker portal, Reload channels now and a reload at every start or on the schedule left Movies and Shows as they were, so new titles came only with Reload movies and shows (issue #295).
+- **[LG webOS] The network helper no longer freezes waiting on the TV's disk check**: the helper asked the TV how much room its storage had and waited for the answer, and on some TVs (webOS 5 and 6 with Node 8) that answer never came, so the helper stopped for good: no web editor, no phone app, nothing through the helper (issues #256 and #296).  It now asks in the background and never waits.
+- **[All] A player for one channel**: Hold OK on a channel > **Player…** picks the TV's own player or TiviBro's for that channel alone, so one that stalls on one player can use the other while the rest keep audio sync.  Settings > Playback lists the channels with their own player.
+- **[All] Fewer public guide files on a device short of memory**: the free apps' guides (Pluto TV, Samsung TV Plus, Plex, Roku) count too, and only the two that fill the most channels are read (issue #289: a 1 GB box read nineteen files and closed).
+- **[All] A channel with converted sound no longer retries forever without a picture**: when no picture came through the audio converter, TiviBro said it was trying the TV player but started the converter again each time, for minutes.  After two tries it now plays the channel as it is on the other players.
+- **[Android TV] Widevine channels play on Android TV and Fire TV boxes**: a channel protected with Widevine (a playlist's `#KODIPROP` license_type com.widevine.alpha) stopped with "the widevine licence was not accepted (DRM: KeySystem Access Denied!)" on every box, because the box never let TiviBro's screen use its protected-content player.  TiviBro now allows that, for its own screen only, and the channel plays.
+- **[Website] The stats page's numbers no longer go down**: two TVs counting at the same moment could lose one, so a total could drop between two looks.  Each count is now kept on its own.  Today's cards say "Yesterday: 87" beside each number.
+
+### In alpha 281
 
 - **[All] Watch while it records**: a channel that's recording plays from the recording's own connection, so a provider that allows one connection doesn't refuse it or cut the recording.  With every connection recording, choosing another channel asks first.
 - **[All] Snooze a reminder**: the reminder's question has **Snooze 5 minutes**, which asks again five minutes later, here and in the TV's or box's own alert.

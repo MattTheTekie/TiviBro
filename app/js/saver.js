@@ -33,13 +33,13 @@
 var Saver = (function () {
   'use strict';
   var T = function (s, v) { return typeof I18n !== 'undefined' ? I18n.t(s, v) : String(s).replace(/\{(\w+)\}/g, function (a, k) { return v && v[k] != null ? v[k] : a; }); };
-  var homeRated = true, HOUR = 3600000, SHIFT = [[0, 0], [6, 2], [8, -4], [2, -8], [-4, -6], [-8, 0], [-6, 6], [0, 8]];
+  var homeRated = true, HOUR = 3600000, TIDY_MS = 600000, SHIFT = [[0, 0], [6, 2], [8, -4], [2, -8], [-4, -6], [-8, 0], [-6, 6], [0, 8]];
   var LOOKS = ['space', 'globe', 'horizon', 'aurora', 'nebula', 'glass', 'clock', 'teams', 'library', 'bounce'];
   // The video looks and their files (saverclips.js): downloaded when the look is turned on, so off until then.
   var FILES = { space: ['orbit', 'station', 'drift'], aurora: ['aurora'], nebula: ['nebula'] };
   var OFF_UNTIL_ASKED = FILES, BRIGHT = { low: .55, mid: .8, full: 1 };
   var last = Date.now(), dark = false, refused = false, dimShown = false, refusedSaid = false, el = null, on = false, since = 0, look = '', lookAt = 0, ticks = [], shiftAt = 0, handed = false, home = null, homeAt = 0;
-  var fx = null, only = '', broken = {}, scene = -1, clips = { state: 'none', percent: 0, have: [], size: 0 }, clipsAt = 0, failedAt = 0;
+  var fx = null, only = '', broken = {}, skipSaid = {}, watch = 0, scene = -1, clips = { state: 'none', percent: 0, have: [], size: 0 }, clipsAt = 0, failedAt = 0;
 
   function S() { return (typeof Store !== 'undefined' && Store.settings) || {}; }
   function enabled() { return S().saver !== 'off'; }
@@ -150,6 +150,7 @@ var Saver = (function () {
   }
   // The look going away: its moving picture stopped and the footage let go (the TV's decoder is wanted back).
   function stopLook() {
+    clearTimeout(watch);
     if (fx) { fx.stop(); fx = null; }
     var v = el && el.querySelector ? el.querySelector('video') : null;
     // Let go on purpose: the "error" an emptied video raises isn't the loop failing.
@@ -181,9 +182,26 @@ var Saver = (function () {
     if (k === 'teams') return games().length > 0;
     return true;
   }
+  /* Why a look can't show now, in words for the log (issue #300: looks that "never load" left no trace when they
+     were simply passed over); '' when it can. */
+  function whyNot(k) {
+    if (broken[k]) return 'it failed earlier this session';
+    if (FILES[k]) return !haveFiles(k) ? 'its footage isn\'t downloaded yet (' + (clips.state || 'none') + ')' : paused() ? 'a paused video holds the TV\'s player' : !(typeof Net !== 'undefined' && Net.port) ? 'the network helper isn\'t running' : '';
+    if (k === 'globe' || k === 'horizon') return !gl() ? 'this TV has no WebGL' : memSafe() ? 'Memory-safe mode leaves out its large maps' : '';
+    if (k === 'glass') return gl() ? '' : 'this TV has no WebGL';
+    if (k === 'library') return homeArt().length ? '' : 'no Plex titles to show';
+    if (k === 'teams') return games().length ? '' : 'no games today for the teams followed';
+    return '';
+  }
   // The looks turned on that have something to show now (the one being previewed, if it can); the clock when none.
+  // Each look passed over is logged once a session, with the reason.
   function ready() {
-    var out = only ? [only].filter(can) : looksOn().filter(can);
+    var want = only ? [only] : looksOn(), out = want.filter(can);
+    want.forEach(function (k) {
+      if (out.indexOf(k) >= 0 || skipSaid[k]) return;
+      skipSaid[k] = true;
+      if (typeof Log !== 'undefined') Log.info('app', 'Screensaver: ' + k + ' left out, ' + whyNot(k));
+    });
     return out.length ? out : ['clock'];
   }
   // The next look after the one showing (the same when only one is on, drawn again).
@@ -283,21 +301,40 @@ var Saver = (function () {
       fx = SaverFx.start(l, scene3, { small: memSafe(), colors: colors, frame: drift, fail: function () { broken[k] = true; if (on && look === k) pick(); } });
       var cv = l.querySelector('canvas'); if (cv) l.insertBefore(cv, l.firstChild);
     }
+    watchLook(k, !!scene3 || k === 'space' || k === 'aurora' || k === 'nebula' || k === 'library');
+  }
+  /* A look whose picture (footage, WebGL drawing or Plex artwork) still hasn't faded in 20 s on: said in the log,
+     since neither an error nor a picture came (the "never loads" of issue #300). */
+  function watchLook(k, pictured) {
+    clearTimeout(watch);
+    if (!pictured) return;
+    var at = Date.now();
+    watch = setTimeout(function () {
+      var l = document.getElementById('saverLayer');
+      if (!on || look !== k || !l || l.querySelector('.in')) return;
+      var v = l.querySelector('video');
+      if (typeof Log !== 'undefined') Log.warn('app', 'Screensaver: ' + k + ' showed no picture after ' + Math.round((Date.now() - at) / 1000) + ' s' +
+        (v ? ' (video state ' + v.readyState + '/' + v.networkState + (v.error ? ', error ' + v.error.code : '') + ')' : ''));
+    }, 20000);
   }
 
   /* ---------- The video looks' files (helper: saverclips.js) ---------- */
   // Whether all of a video look's files are on the TV.
   function haveFiles(k) { var h = clips.have || []; return (FILES[k] || []).every(function (n) { return h.indexOf(n) >= 0; }); }
+  // Whether a video look's files are wanted: the look is on and so is the screensaver.
+  function wanted(k) { return enabled() && lookOn(k); }
   // The files the looks turned on want and the TV hasn't got.
   function missing() {
     var out = [], h = clips.have || [];
-    Object.keys(FILES).forEach(function (k) { if (lookOn(k)) FILES[k].forEach(function (n) { if (h.indexOf(n) < 0 && out.indexOf(n) < 0) out.push(n); }); });
+    Object.keys(FILES).forEach(function (k) { if (wanted(k)) FILES[k].forEach(function (n) { if (h.indexOf(n) < 0 && out.indexOf(n) < 0) out.push(n); }); });
     return out;
   }
-  // The files of video looks turned off that are still on the TV (Settings can remove them).
+  /* The files still on the TV that nothing wants: their look is off, or the screensaver is.  A file two looks share
+     stays while either wants it. */
   function unused() {
-    var out = [], h = clips.have || [];
-    Object.keys(FILES).forEach(function (k) { if (!lookOn(k)) FILES[k].forEach(function (n) { if (h.indexOf(n) >= 0) out.push(n); }); });
+    var out = [], h = clips.have || [], need = {};
+    Object.keys(FILES).forEach(function (k) { if (wanted(k)) FILES[k].forEach(function (n) { need[n] = true; }); });
+    Object.keys(FILES).forEach(function (k) { FILES[k].forEach(function (n) { if (!need[n] && h.indexOf(n) >= 0 && out.indexOf(n) < 0) out.push(n); }); });
     return out;
   }
   // Where the helper stands with the files, asked when the saver starts and when Settings shows it.  cb(status).
@@ -315,11 +352,15 @@ var Saver = (function () {
       .then(function (j) { if (j && j.state) clips = j; if (cb) cb(clips); }, function () { if (cb) cb(clips); });
   }
   /* A video look turned on (here, on the phone or in the web editor) whose files aren't here yet: the download
-     starts; checked every 15 s while it runs, else every minute.  One that failed is tried again an hour later. */
+     starts; checked every 15 s while it runs, else every minute.  One that failed is tried again an hour later.
+     Files nothing wants any more (the look or the screensaver turned off) are deleted, looked for every 10 minutes
+     when no video look is on, so they don't keep taking the TV's storage. */
   function footageSoon(now) {
-    var want = Object.keys(FILES).some(lookOn);
-    if (!want || !enabled() || now - clipsAt < (clips.state === 'getting' ? 15000 : 60000)) return;
+    var want = Object.keys(FILES).some(wanted);
+    if (now - clipsAt < (clips.state === 'getting' ? 15000 : want ? 60000 : TIDY_MS)) return;
     footage(function (c) {
+      if (c.state !== 'getting' && unused().length) footageDo(true);
+      if (!want) return;
       if (c.state === 'failed' && !failedAt) failedAt = now;
       if (missing().length && c.state !== 'getting' && !(failedAt && now - failedAt < HOUR)) { failedAt = 0; footageDo(false); }
     });

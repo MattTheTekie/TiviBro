@@ -511,9 +511,10 @@ body.nav-open #viewLive .col.groups{visibility:hidden}
 body.nav-hidden .sidenav,body.full .sidenav{visibility:hidden}
 .sidenav .brand{display:flex;align-items:center;gap:18px;padding:0 0 0 43px;height:56px;font-size:32px;font-weight:700;white-space:nowrap;margin-bottom:28px}
 .sidenav .brand .mark{width:44px;height:38px;object-fit:contain;flex:none;margin-left:-13px}
-.loadbrand{display:block;height:110px;margin:0 auto 28px}
-/* The loading screen (app.js loading): the logo and its line centred on the whole screen. */
-.setup.loadscreen{padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
+.loadbrand{display:block;height:220px;margin:0 auto 40px}
+/* The loading screen (app.js loading): the logo, large, and its line centred on the whole screen, on black like the
+   launch image (img/splash.png) before it. */
+.setup.loadscreen{background:#000;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
 .setup.loadscreen p.lead{margin:0 auto;max-width:1300px}
 .sidenav .tabs{display:flex;flex-direction:column;gap:6px}
 .sidenav .lbl{white-space:nowrap;opacity:0;overflow:hidden;text-overflow:ellipsis;max-width:310px}   /* wide enough for "Signaler un problème" */
@@ -1626,6 +1627,7 @@ body.pal-terminal .opt.focus .ol,body.pal-terminal .set-nav.active div.on,body.p
 .saver .sv-fx,.saver .sv-video{position:absolute;top:-12px;left:-12px;width:1944px;height:1104px;opacity:0;transition:opacity 2s ease}
 .saver .sv-fx.in,.saver .sv-video.in{opacity:1}
 .saver .sv-video{object-fit:cover;background:#000}
+.saver .sv-fx{background:#000}
 .saver .sv-shade{position:absolute;top:-12px;left:-12px;width:1944px;height:1104px}
 .saver .sv-shade.tr{background:linear-gradient(200deg,rgba(0,0,0,.5),rgba(0,0,0,0) 42%)}
 .saver .sv-shade.tl{background:linear-gradient(160deg,rgba(0,0,0,.5),rgba(0,0,0,0) 40%)}
@@ -2085,13 +2087,14 @@ body.ts-s #viewLive.bar .row .name{font-size:25px}
 /* Ticking channels to show (the list's own title says how many): the title instead of the bar. */
 #viewLive.bar.vis-edit #chanTitle{display:block}
 #viewLive.bar.vis-edit .group-bar{display:none}
-/* The first screen with no playlist (welcome.js): the language, then three big choices. */
-.welcome-list{margin-top:28px;width:1300px}
-.welcome-opt{padding:26px 34px;margin:0 0 16px;border-radius:18px;background:var(--panel);border:3px solid transparent;cursor:pointer}
+/* The first screen with no playlist (welcome.js): the language, then four big choices and a note, all on one screen. */
+.welcome-list{margin-top:20px;width:1300px}
+.welcome-opt{padding:16px 30px;margin:0 0 12px;border-radius:18px;background:var(--panel);border:3px solid transparent;cursor:pointer}
 .welcome-opt.star{border-color:var(--line)}
 .welcome-opt.focus{background:var(--raised);border-color:var(--accent)}
-.welcome-t{font-size:36px;font-weight:700}
-.welcome-s{color:var(--muted);font-size:24px;margin-top:6px}
+.welcome-t{font-size:32px;font-weight:700}
+.welcome-s{color:var(--muted);font-size:22px;margin-top:4px}
+.welcome-note{color:var(--muted);font-size:22px;margin:14px 0 0;width:1300px}
 .welcome-opt.focus .welcome-s{color:var(--text)}
 /* Picture in picture on an Android box (boxapp.js): only the picture in the small window, no screens, menus or toasts. */
 body.box-pip>*:not(#stage){display:none!important}

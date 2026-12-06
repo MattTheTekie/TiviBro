@@ -138,7 +138,6 @@ var Player = (function () {
     st.otherEnd = other;
     return best;
   }
-  function hostOf(url) { var m = /^https?:\/\/([^/]+)/i.exec(url); return m ? m[1] : ''; }
   function mse() { return !!(window.MediaSource && MediaSource.isTypeSupported && MediaSource.isTypeSupported('video/mp4; codecs="avc1.42E01E,mp4a.40.2"')); }
 
   /* Which player a stream starts on: 'native' (the TV's), 'hls', 'dash' or 'ts' (TiviBro's own, on MSE), from
@@ -161,6 +160,9 @@ var Player = (function () {
     if (cur && cur.tshift && isHls && mse() && window.Hls && Hls.isSupported()) return 'hls';
     // A box with its own player on (boxvideo.js): it plays everything else, MPEG-TS and HLS included, with the box's decoders.
     if (typeof BoxVideo !== 'undefined' && BoxVideo.on()) return 'native';
+    // A player chosen for this channel (Hold OK > Player…, discussion #60) over Settings' Player.
+    var mine = cur && cur.live && !cur.tshift ? channelEngine(cur.ch) : '';
+    if (mine) s = mine;
     // Audio sync on this channel (avsync.js) needs TiviBro's own player: the TV's has no way to move the sound.
     if ((s === 'native' && !syncing()) || !mse() || fallbackHosts[hostOf(url)] === 'native') return 'native';
     if (isHls) return window.Hls && Hls.isSupported() ? 'hls' : 'native';
@@ -1632,6 +1634,11 @@ var Player = (function () {
           if (!cur.vodWaitSaid) { cur.vodWaitSaid = true; Log.info('player', 'Just after a movie on this portal: waiting for it to let the movie go, on the same player'); }
           return reconnect(myToken, 'The provider is still closing the movie (one stream at a time), waiting');
         }
+        /* Through the audio converter, the converted stream is all the built-in player gets, whatever engine is
+           picked: a channel whose picture never came that way looped on "trying the TV player" for minutes
+           (discussion #248, an AC-3 channel on a 1 GB TV), as the converter put the same engine back each time.  Twice
+           without a picture there: the channel as it is, on the other players. */
+        if (cur.conv && !cur.conv.played && cur.noPic[st.kind] >= 2) return convFailed(myToken, 'no picture twice through the converter');
         // On the rewind buffer once is enough (the copy is there; see the 6 s above).
         if ((cur.noPic[st.kind] >= 2 || (cur.tshift && cur.everPlayed && st.kind === 'hls')) && !cur.swapFrom) {
           // A format the built-in pipelines can't show goes to the TV player first, also for a channel that is
@@ -1857,11 +1864,13 @@ var Player = (function () {
     else if (want !== 'ts' && cur.live && !cur.timeshift && !cur.tshift && liveHls(cur.url) && window.Hls && Hls.isSupported() && hlsVariant(cur.url)) { Log.info('player', 'This portal sends its channels as HLS: playing it that way'); useHls(); }
     // What this channel needed last time (playmemo.js): its pipeline (unless a format was chosen for it),
     // and the cushion it earned.
-    else if (cur.live && !cur.timeshift && !cur.tshift && window.PlayMemo && Store.settings.engine !== 'native') {
+    else if (cur.live && !cur.timeshift && !cur.tshift && window.PlayMemo && Store.settings.engine !== 'native' && !channelEngine(ch)) {
       var memo = PlayMemo.get(ch);
       if (!want && !boxOn() && memo.engine && memo.engine !== cur.usual && engineOk(memo.engine) && !(memo.engine === 'native' && syncing())) { Log.info('player', 'Starting with the ' + (memo.engine === 'hls' ? 'HLS version' : ENGINE_NAMES[memo.engine]) + ', which played this channel last time'); useEngine(memo.engine); }
       if (memo.boost && !cur.preview) { cur.boost = memo.boost; cur.boostAt = Date.now(); }
     }
+    // The TV's own player chosen for this channel (Hold OK > Player): over a portal's HLS and what played it before.
+    if (cur.live && !cur.timeshift && !cur.tshift && channelEngine(ch) === 'native' && !syncing() && !boxOn()) { Log.info('player', 'The TV\'s own player, as chosen for this channel'); useEngine('native'); }
     // The player this channel starts on (its chosen format, or what played it before): Try again starts there too.
     cur.firstKind = cur.forceKind || null;
     // Movies, episodes and My media files: is the sound one this TV plays?  (convert.js)
@@ -2000,6 +2009,7 @@ var Player = (function () {
      after reconnect).  The same file through the helper's spool (service/convert.js, picture and sound copied) plays
      through, as it did with dialogue boost on.  Once per movie, from where it is; true when it took over. */
   var spooled = {};          // far servers that needed the helper's read-ahead this session, by host
+  // A web address's server name, in lower case ('' for anything else).
   function hostOf(u) { var m = /^https?:\/\/([^\/?#]+)/i.exec(u || ''); return m ? m[1].toLowerCase() : ''; }
   function spoolFar(my) {
     if (!cur || cur.live || cur.conv || cur.spoolTried || cur.preview || !isFile() || !(cur.meta && cur.meta.farServer) || st.kind !== 'native' || !window.Convert || !Convert.on()) return false;
@@ -2208,6 +2218,15 @@ var Player = (function () {
   function notePlayed() { if (cur && cur.ch && st && st.started) lastPlay[plKey(cur.ch)] = Date.now(); }
   function playedLately() { return Date.now() - (lastPlay[plKey(cur && cur.ch)] || 0) < 180000; }
   function busyHttp(code) { return [403, 429, 456, 458, 502, 503, 504, 509, 551].indexOf(+code) >= 0; }
+  /* The player chosen for one channel: 'native' (the TV's own) or 'mse' (TiviBro's), '' to follow Settings > Playback >
+     Player.  Kept with the playlist's edits like a channel's stream format, so a backup and the web editor carry it. */
+  function channelEngine(ch) { var m = ch && Store.edits.engineFor; return m && (m[ch.k] === 'native' || m[ch.k] === 'mse') ? m[ch.k] : ''; }
+  function setChannelEngine(ch, v) {
+    if (!ch) return;
+    var m = Store.edits.engineFor || (Store.edits.engineFor = {});
+    if (v === 'native' || v === 'mse') m[ch.k] = v; else delete m[ch.k];
+    Store.saveEdits();
+  }
   function streamFormat(ch) { var m = ch && Store.edits.streamFmt; return m && (m[ch.k] === 'hls' || m[ch.k] === 'ts') ? m[ch.k] : ''; }
   function setStreamFormat(ch, v) {
     if (!ch) return;
@@ -2458,7 +2477,7 @@ var Player = (function () {
     setQuality: function (i) { if (eng && eng.setLevel) eng.setLevel(i); },
     setRate: function (r) { if (video) video.playbackRate = r; },
     get rate() { return video ? video.playbackRate : 1; },
-    streamFormat: streamFormat, setStreamFormat: setStreamFormat, canSwitchFormat: canSwitchFormat,
+    streamFormat: streamFormat, setStreamFormat: setStreamFormat, canSwitchFormat: canSwitchFormat, channelEngine: channelEngine, setChannelEngine: setChannelEngine,
     displayFor: displayFor, setAspect: setAspect, aspectName: aspectName, filmShape: filmShape, wideBy: wideBy, aspectFit: aspectFit, aspectLooks: aspectLooks, ASPECTS: ASPECTS, ASPECT_NAMES: ASPECT_NAMES,
     setAudio: function (i) {
       if (!eng || !eng.setAudio) return;

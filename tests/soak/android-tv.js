@@ -47,6 +47,8 @@ const snippet = (/"\(function\(c,t\)\{([\s\S]*?)\}\)\(\$code,'\$type'\)"/.exec(k
       boxState: () => JSON.stringify(window.__box || { state: 'idle' }),
       boxTileOpen: (id, u) => { (window.__tiles = window.__tiles || {})[id] = { u, rect: null }; }, boxTileRect: (id, x, y, w, h) => { if (window.__tiles[id]) window.__tiles[id].rect = [x, y, w, h]; },
       boxTileStop: (id) => { delete window.__tiles[id]; }, boxTileState: (id) => JSON.stringify(window.__tiles && window.__tiles[id] ? { state: 'ready' } : { state: 'gone' }),
+      device: () => JSON.stringify({ manufacturer: 'Test', model: 'Box', android: '11', sdk: window.__sdk || 28, memMB: 2048 }),
+      __reset: () => { up = { state: 'available', version: '0.6.0-alpha.999', pre: true, size: 70000000 }; },
       overlay: () => !!window.__overlay, askOverlay: () => { window.__askedOverlay = (window.__askedOverlay || 0) + 1; return true; },
       installUpdate: () => { window.__installs++; up = Object.assign({}, up, { state: 'installing', progress: 40 }); } };
   }, info);
@@ -112,6 +114,32 @@ const snippet = (/"\(function\(c,t\)\{([\s\S]*?)\}\)\(\$code,'\$type'\)"/.exec(k
     });
     ok('a box finds its update through the Android app', upd.state === 'available' && upd.v === '0.6.0-alpha.999' && upd.installer === 'android', JSON.stringify(upd));
     ok('...and installs it through the app, with its progress', upd.installs === 1 && upd.after === 'installing' && upd.progress === 40, JSON.stringify(upd));
+    // Android 10 and later: before the first install, a question about opening again afterwards (Display over other
+    // apps); the install goes on whatever the answer, and the question comes only once.
+    const reopen = await page.evaluate(async () => {
+      const dev0 = Platform.device; Platform.device = () => ({ sdk: 30 }); window.__overlay = false; TiviBroAndroid.__reset();
+      await new Promise((r) => setTimeout(r, 900));                  // the last install's follow sees it available again
+      UI.close();
+      Update.install();
+      await new Promise((r) => setTimeout(r, 400));
+      const title = (document.getElementById('modalTitle') || {}).textContent || '', buttons = [...document.querySelectorAll('#modal .mbtns .btn')].map((x) => x.textContent);
+      const before = window.__installs;
+      const turn = [...document.querySelectorAll('#modal .mbtns .btn')].find((x) => /Turn it on/.test(x.textContent));
+      if (turn) turn.click();
+      await new Promise((r) => setTimeout(r, 300));
+      const waited = window.__installs === before, asked = window.__askedOverlay;
+      document.dispatchEvent(new Event('visibilitychange'));           // back from the box's page
+      await new Promise((r) => setTimeout(r, 800));
+      const after = window.__installs;
+      TiviBroAndroid.__reset(); await new Promise((r) => setTimeout(r, 900)); UI.close(); Update.install();
+      await new Promise((r) => setTimeout(r, 400));
+      const again = document.querySelector('#modal:not(.hidden)') ? (document.getElementById('modalTitle') || {}).textContent || '' : '';
+      UI.close(); Platform.device = dev0;
+      return { title, buttons, waited, asked, before, after, again, twice: window.__installs };
+    });
+    ok('Android 10 and later: asks before the first install whether TiviBro may open again after it', /Open TiviBro again after updating/.test(reopen.title) && reopen.buttons.some((t) => /Not now/.test(t)), JSON.stringify(reopen));
+    ok('...Turn it on opens the box\'s page and installs once TiviBro is back', reopen.asked >= 1 && reopen.waited && reopen.after === reopen.before + 1, JSON.stringify(reopen));
+    ok('...and asks only once', !/Open TiviBro again/.test(reopen.again) && reopen.twice === reopen.after + 1, JSON.stringify(reopen));
     const pos = await page.evaluate(() => { const v = document.createElement('video'); document.body.appendChild(v); return new Promise((r) => setTimeout(() => { const o = [document.getElementById('video').getAttribute('poster'), v.getAttribute('poster')]; v.remove(); r(o); }, 50)); });
     ok('video elements get a see-through poster on a box (no grey play button), made later ones too', pos.every((x) => /^data:image\/gif/.test(x || '')), JSON.stringify(pos));
     ok('Settings on a box offers Check for updates', box.labels.indexOf('Check for updates') >= 0);
@@ -156,7 +184,8 @@ const snippet = (/"\(function\(c,t\)\{([\s\S]*?)\}\)\(\$code,'\$type'\)"/.exec(k
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       Object.assign(window.__box, { state: 'ready', playing: true, pos: 12.5, dur: 5400, buf: 40, w: 3840, h: 2160, audio: [{ id: '0:0', lang: 'en', label: 'English 5.1', codec: 'audio/eac3', ch: 6, on: true }, { id: '0:1', lang: 'fr', label: '', codec: 'audio/ac3', ch: 2, on: false }] });
       await wait(600);
-      const at = { card: card.style.visibility, hidden: v.style.opacity === '0', t: v.currentTime, d: v.duration, w: v.videoWidth, rs: v.readyState, ahead: v.buffered.end(0) - v.currentTime, paused: v.paused, tracks: v.audioTracks.length };
+      const at = { card: card.style.visibility, hidden: v.style.opacity === '0', t: v.currentTime, d: v.duration, w: v.videoWidth, rs: v.readyState, ahead: v.buffered.end(0) - v.currentTime, paused: v.paused, tracks: v.audioTracks.length,
+        theme: (() => { const b = document.getElementById('boxBackdrop'); return b ? [getComputedStyle(b).backgroundColor, getComputedStyle(document.body).getPropertyValue('--ink').trim(), b.style.clipPath] : null; })() };
       v.audioTracks[1].enabled = true; const fr = window.__box.audio[1].on;
       // Closed captions from the box's player: a placed line (row 14 of 15) and one without a place (the bottom row).
       window.__box.cc = [{ t: 'ROLL UP\nHELLO THERE', l: -2, lt: 1, p: 0.5 }, { t: '>> NEWS', l: null, lt: 1, p: null }]; await wait(300);
@@ -176,13 +205,15 @@ const snippet = (/"\(function\(c,t\)\{([\s\S]*?)\}\)\(\$code,'\$type'\)"/.exec(k
       BoxVideo.detach();
       const subRetired = subTr ? Subs.gone(subTr) && subTr.mode === 'disabled' : false;
       const cardBack = card.style.visibility; card.remove();
+      const themeGone = !document.getElementById('boxBackdrop');
       const back = { own: !Object.getOwnPropertyDescriptor(v, 'currentTime'), t: v.currentTime, stops: window.__boxStops, bg: v.style.background, op: v.style.opacity };
       Store.settings.boxPlayer = false; v.remove();
       // Dialogue boost is the box's own with its player: not through the converter.
       const conv = (function () { Store.settings.boxPlayer = true; const f = Dialog.fx; Dialog.fx = () => ({ b: 'medium' }); const r = Convert.noAc3(); Dialog.fx = f; return r; })();
-      return { cardBack, usable, opened: window.__boxOpen, at, fr, cc, ccSeen, ccGone, subCues, subLeft, subPicked, subRetired, paused, seen, back, rect: window.__boxRect, picked, noAc3: conv };
+      return { cardBack, themeGone, usable, opened: window.__boxOpen, at, fr, cc, ccSeen, ccGone, subCues, subLeft, subPicked, subRetired, paused, seen, back, rect: window.__boxRect, picked, noAc3: conv };
     }).catch((e) => ({ error: e.message }));
     ok('the box\'s own player plays behind the video element: time, length, size, buffer and tracks from it', bv.usable && bv.opened && bv.opened.o.ua === 'TB' && bv.at.t === 12.5 && bv.at.d === 5400 && bv.at.w === 3840 && bv.at.rs === 4 && bv.at.ahead > 27 && !bv.at.paused && bv.at.tracks === 2 && bv.fr && bv.at.hidden, JSON.stringify(bv));
+    ok('...the theme\'s colour stays behind the page while it plays, with a hole where the picture is, and goes after (Nord turned black)', !!bv.at.theme && /100px 100px/.test(bv.at.theme[2]) && /evenodd/.test(bv.at.theme[2]) && bv.themeGone, JSON.stringify(bv.at.theme) + ' gone ' + bv.themeGone);
     ok('...and what lies under its picture is hidden while it plays (the guide corner\'s card), and back after', bv.at.card === 'hidden' && bv.cardBack === '', bv.at.card + ' / ' + bv.cardBack);
     ok('...its events reach the page (loadedmetadata, playing, timeupdate, seeked, pause, ended), and the picture is placed', ['loadedmetadata', 'playing', 'timeupdate', 'seeked', 'pause', 'ended'].every((e) => (bv.seen || []).indexOf(e) >= 0) && bv.paused && Array.isArray(bv.rect), JSON.stringify(bv.seen));
     ok('...with dialogue boost, the sound language and the box\'s player settings (frame rate, decoder, tunneling, passthrough, buffer) sent to the box, and the tracks callback once they are known', bv.opened && bv.opened.o.fx && bv.opened.o.fx.b === 'medium' && bv.opened.o.lang === 'fr' && bv.opened.o.box && bv.opened.o.box.rate === 'stay' && bv.opened.o.box.wait === 2 && bv.opened.o.box.tunnel === true && bv.opened.o.box.pass === false && bv.picked === 1, JSON.stringify(bv.opened) + ' picked ' + bv.picked);

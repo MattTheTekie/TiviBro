@@ -136,7 +136,37 @@ var Update = (function () {
       return st;
     });
   }
+  /* Android 10 and later let TiviBro open again by itself after an update (android/tv UpdateMarks) only with
+     "Display over other apps" on for it.  Asked once, before the first install that needs it; the install goes on
+     either way, and Settings > Reminders keeps the switch. */
+  var REOPEN_KEY = 'tivibro.reopenAsked';
+  function askReopen() {
+    var asked = false; try { asked = !!localStorage.getItem(REOPEN_KEY); } catch (e) {}
+    return !asked && typeof Platform !== 'undefined' && Platform.android && (+Platform.device().sdk || 0) >= 29 && Platform.overlay() === false;
+  }
+  // The question, then [go] once it's answered (after the box's page when it opened one).
+  function reopenFirst(go) {
+    return new Promise(function (res, rej) {
+      function run() { go().then(res, rej); }
+      try { localStorage.setItem(REOPEN_KEY, '1'); } catch (e) {}
+      UI.panel('Open TiviBro again after updating?', U.el('p', 'panel-text', I18n.t('Android closes TiviBro to install the update.  To let it open again by itself afterwards, turn on Display over other apps for TiviBro on the next page, then press Back.')), [
+        { label: 'Turn it on', action: function () {
+          if (!Platform.askOverlay()) return run();                  // the box has no such page: install as it is
+          // The box's page is in front: the install starts when TiviBro is back.
+          var back = function () { if (document.hidden) return; document.removeEventListener('visibilitychange', back); run(); };
+          document.addEventListener('visibilitychange', back);
+        } },
+        { label: 'Not now', action: run }
+      ], run);
+    });
+  }
   function boxInstall() {
+    if (st.state !== 'available') return Promise.reject(new Error('Check for updates first.'));
+    if (askReopen()) return reopenFirst(boxGo);
+    return boxGo();
+  }
+  // Hands the release found to the app's updater, then follows it.
+  function boxGo() {
     if (st.state !== 'available') return Promise.reject(new Error('Check for updates first.'));
     try { Platform.updates.install(); } catch (e) { return Promise.reject(e); }
     Log.info('update', 'Installing ' + st.latest.version + ' through Android');
@@ -378,29 +408,82 @@ var Update = (function () {
     }).then(function () {
       set({ state: 'installing', progress: 0, status: 'Starting…', error: '' });
       Log.info('update', 'Installing ' + r.version + ' from ' + r.ipkUrl);
-      return reopenAfter().then(function () { return new Promise(function (res, rej) {
+      return reopenAfter().then(function () {
         Log.closing();                                                 // the install restarts TiviBro: not a crash
-        job = luna(HBC + '/install', { ipkUrl: r.ipkUrl, ipkHash: r.sha256, subscribe: true }, function (m) {
-          if (m.returnValue === false) {
-            job = null;
-            var e = new Error(m.errorText || 'The Homebrew Channel could not install it.');
-            Log.error('update', 'Install failed: ' + e.message);
-            set({ state: 'error', error: e.message });
-            return rej(e);
-          }
-          if (m.statusText || m.progress != null) set({ status: m.statusText || st.status, progress: m.progress != null ? +m.progress : st.progress });
-          if (m.finished) {
-            job = null;
-            set({ state: 'installed', status: 'Installed', progress: 100 });
-            Log.info('update', 'Installed ' + r.version + '; restarting');
-            keep({ checked: 0, latest: null, pending: { version: r.version, notes: r.notes || [] } });
-            // The new files are on disk; reloading the page starts the new version.
-            setTimeout(function () { location.reload(); }, 2500);
-            res(st);
-          }
+        return hbcInstall(r.ipkUrl, r.sha256).catch(function (e) {
+          // The Channel couldn't reach the download server (a provider's network or DNS, discussion #248): the helper
+          // gets it through TiviBro's own DNS choice, checks it, and the Channel installs it from this TV.
+          if (!netFailed(e.raw)) throw e;
+          Log.info('update', 'The Homebrew Channel couldn\'t reach the download server: downloading the update through TiviBro\'s helper');
+          return viaHelper(r).then(function (local) { return hbcInstall(local, r.sha256); });
         });
-      }); });
+      }).then(function () {
+        set({ state: 'installed', status: 'Installed', progress: 100 });
+        Log.info('update', 'Installed ' + r.version + '; restarting');
+        keep({ checked: 0, latest: null, pending: { version: r.version, notes: r.notes || [] } });
+        // The new files are on disk; reloading the page starts the new version.
+        setTimeout(function () { location.reload(); }, 2500);
+        return st;
+      }, function (e) {
+        Log.error('update', 'Install failed: ' + e.message);
+        set({ state: 'error', error: e.message });
+        throw e;
+      });
     });
+  }
+  /* The Homebrew Channel installs the IPK at [url], checked against [sha]: resolves once it has, rejects with its
+     error in plain words (e.raw: the Channel's own text). */
+  function hbcInstall(url, sha) {
+    return new Promise(function (res, rej) {
+      job = luna(HBC + '/install', { ipkUrl: url, ipkHash: sha, subscribe: true }, function (m) {
+        if (m.returnValue === false) {
+          job = null;
+          var e = new Error(hbcSays(m.errorText)); e.raw = m.errorText || '';
+          return rej(e);
+        }
+        if (m.statusText || m.progress != null) set({ status: m.statusText || st.status, progress: m.progress != null ? +m.progress : st.progress });
+        if (m.finished) { job = null; res(); }
+      });
+    });
+  }
+  // A download the network stopped (not a full disk or a bad package): worth one more try through the helper.
+  function netFailed(t) { return /^request to |ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ECONNRESET|ECONNREFUSED|socket hang up|timed? ?out/i.test(String(t || '')); }
+  /* The helper downloads the release (service/updatefetch.js) and says where on this TV the Channel can fetch it.
+     Followed every second, up to ten minutes; its progress shows in Settings. */
+  function viaHelper(r) {
+    if (typeof Net === 'undefined' || !Net.port || !Net.ctlFetch) return Promise.reject(new Error('The update didn\'t download, and the network helper isn\'t running to try another way.'));
+    var base = 'http://127.0.0.1:' + Net.port + '/update/';
+    set({ status: 'Downloading through TiviBro…', progress: 0 });
+    return Net.ctlFetch(base + 'fetch?url=' + encodeURIComponent(r.ipkUrl) + '&sha=' + r.sha256, { method: 'POST', cache: 'no-store' }).then(function () {
+      var end = Date.now() + 600000;
+      return new Promise(function (res, rej) {
+        (function look() {
+          Net.ctlFetch(base + 'status', { cache: 'no-store' }).then(function (x) { return x.json(); }).then(function (j) {
+            if (j.state === 'ready') return res(base + 'file/tivibro-update.ipk');
+            if (j.state === 'failed') return rej(new Error('The update didn\'t download through TiviBro either: ' + (j.error || 'no answer') + '.'));
+            set({ progress: +j.percent || 0 });
+            if (Date.now() > end) return rej(new Error('The update didn\'t download through TiviBro either: it took too long.'));
+            setTimeout(look, 1000);
+          }, rej);
+        })();
+      });
+    });
+  }
+  /* The Homebrew Channel's install error in plain words.  A failed download comes as "request to <the whole signed
+     download address> failed, reason: ..." (discussion #248: two dozen lines of address on the Overview, and the
+     reason out of sight below them): the address becomes its server's name, and the usual network reasons say
+     what they mean. */
+  function hbcSays(text) {
+    var t = String(text || '');
+    if (!t) return 'The Homebrew Channel could not install it.';
+    var host = (/https?:\/\/([^\/\s?]+)/.exec(t) || [])[1] || '';
+    t = t.replace(/https?:\/\/[^\s,]+/g, function (u) { return (/^https?:\/\/([^\/\s?]+)/.exec(u) || [])[1] || 'the server'; });
+    var why = /ETIMEDOUT|timed? ?out|timeout/i.test(t) ? 'the download timed out'
+      : /ENOTFOUND|EAI_AGAIN|getaddrinfo/i.test(t) ? 'this network couldn\'t find the download server (some internet providers block it)'
+      : /ECONNRESET|socket hang up|ECONNREFUSED/i.test(t) ? 'the connection was cut'
+      : /certificate|CERT_|self.signed/i.test(t) ? 'the TV didn\'t accept the server\'s certificate (is the TV\'s date and time right?)'
+      : '';
+    return /^request to /.test(t) || why ? 'The update didn\'t download' + (host ? ' from ' + host : '') + ': ' + (why || t.replace(/^request to \S+ failed, reason: */, '')) + '.' : t;
   }
   /* webOS closes TiviBro as soon as the installer starts replacing its files, before the install is
      finished, so the reload above never runs and TiviBro just disappeared.  A root shell from the

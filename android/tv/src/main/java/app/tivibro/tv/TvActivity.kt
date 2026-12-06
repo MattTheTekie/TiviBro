@@ -10,6 +10,8 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
+import android.webkit.PermissionRequest
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -37,6 +39,10 @@ class TvActivity : Activity() {
         // On while TiviBro starts; then the page says (Bridge.keepAwake, app/js/awake.js).
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         web = WebView(this)
+        /* Black from the start, as BoxPlayer.stop leaves it: a WebView's own background is white, and the first channel
+           after a fresh launch (BoxPlayer.open adding the picture's SurfaceView under it) could flash that white for a
+           frame before the page drew again. */
+        web.setBackgroundColor(android.graphics.Color.BLACK)
         // The WebView over the box's own player's picture (BoxPlayer puts its SurfaceView under it).
         val root = android.widget.FrameLayout(this)
         root.setBackgroundColor(android.graphics.Color.BLACK)
@@ -70,6 +76,16 @@ class TvActivity : Activity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
                 assets.shouldInterceptRequest(request.url)
+        }
+        /* DRM: a WebView refuses Widevine/PlayReady (EME's requestMediaKeySystemAccess fails with "Key system access
+           denied") unless the app grants RESOURCE_PROTECTED_MEDIA_ID.  Grant that one resource, and only to the app's
+           own page (appassets); deny everything else (camera, microphone...). */
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onPermissionRequest(request: PermissionRequest) {
+                val ours = request.origin?.host == "appassets.androidplatform.net"
+                val want = request.resources.filter { it == PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID }
+                if (ours && want.isNotEmpty()) request.grant(want.toTypedArray()) else request.deny()
+            }
         }
         startUri = linkOf(intent)
         web.addJavascriptInterface(Bridge(this), "TiviBroAndroid")
@@ -383,6 +399,10 @@ class TvActivity : Activity() {
             try { app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
 
         /** When the app was last installed or updated (ms): a session cut short then wasn't a crash (app/js/log.js). */
+        /** When TiviBro last opened Android's "Install unknown apps" page for an update (Android closes the app when
+         *  it is turned on): app/js/log.js doesn't count that close as a crash. */
+        @JavascriptInterface fun permAskedAt(): Double = UpdateMarks.permAskedAt(app).toDouble()
+
         @JavascriptInterface fun updatedAt(): Double =
             try { app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime.toDouble() } catch (e: Exception) { 0.0 }
 

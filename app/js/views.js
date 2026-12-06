@@ -384,13 +384,27 @@ var Views = (function () {
     steel:      ['#121417', '#1a1d21', '#24282d', '#353a41', '#eceff2', '#a9b0b8', '#7c838d', '#ff9f1c', '#4cc9f0', '#ffd60a', '#ef476f', '#06d6a0', '#0c0e10'],
     crimson:    ['#140a0c', '#1f1013', '#2c171b', '#45242a', '#f6eaec', '#c9a7ad', '#977a80', '#ff5c77', '#ffb4a2', '#ffc857', '#ff3b3b', '#7bd88f', '#0d0608'],
     abyss:      ['#000000', '#0a0f10', '#121a1c', '#1f2c2f', '#f0fbfa', '#9cc4c0', '#6d928e', '#2ee6c9', '#5ab0ff', '#ffcf5c', '#ff5c74', '#2ee6c9', '#000000'],
+    /* Streaming looks: the colours of well-known streaming apps (their published brand colours for the accent, their
+       apps' own dark grounds), under names of TiviBro's own. */
+    binge:      ['#141414', '#181818', '#232323', '#333333', '#ffffff', '#b3b3b3', '#808080', '#e50914', '#f5f5f1', '#f5c518', '#e50914', '#46d369', '#000000'],
+    limestream: ['#0b0c0f', '#16181d', '#1f2229', '#2c3039', '#ffffff', '#b8bcc6', '#7f8591', '#1ce783', '#3ddbd9', '#ffd166', '#ff5a5f', '#1ce783', '#040405'],
+    castle:     ['#0f1014', '#1a1d29', '#252833', '#31343e', '#f9f9f9', '#cacaca', '#8f9098', '#0063e5', '#bcefff', '#f9d64a', '#ff4d6a', '#5fd38d', '#040714'],
+    river:      ['#0f171e', '#1a242f', '#232f3e', '#37475a', '#ffffff', '#aab7b8', '#79838d', '#00a8e1', '#0779ff', '#ff9900', '#ff4d4f', '#4cc35e', '#0a1016'],
+    ultra:      ['#000000', '#0b0d1a', '#141833', '#222a52', '#ffffff', '#b6bccf', '#7c84a0', '#002be7', '#6a7dff', '#ffcb3d', '#ff3d57', '#2fd58a', '#000000'],
+    tube:       ['#0f0f0f', '#1f1f1f', '#272727', '#3f3f3f', '#f1f1f1', '#aaaaaa', '#717171', '#ff0000', '#3ea6ff', '#ffd400', '#ff0000', '#2ba640', '#0a0a0a'],
+    plumage:    ['#000000', '#0d0d0d', '#1a1a1a', '#2b2b2b', '#ffffff', '#bdbdbd', '#858585', '#ffc829', '#00a1df', '#ff6a08', '#f5003a', '#00ab49', '#000000'],
+    summit:     ['#0b1020', '#111a30', '#19243f', '#2a3756', '#ffffff', '#b5bfd6', '#7d88a6', '#0064ff', '#3fb9ff', '#ffc940', '#ff4d5e', '#36d399', '#070b16'],
+    crunch:     ['#000000', '#141519', '#23252b', '#3a3d45', '#ffffff', '#a0a0a0', '#757575', '#f47521', '#2abdbb', '#fab818', '#ff4d4d', '#3bc380', '#000000'],
+    popcorn:    ['#0d001e', '#170331', '#220845', '#36145f', '#ffffff', '#c4b5e0', '#8c7aad', '#ffff13', '#7408ff', '#ffd21f', '#ff4f7b', '#3ef3a1', '#08000f'],
     // Terminal: green phosphor on black, with a few extras in app.css (body.pal-terminal).
     terminal:   ['#000000', '#03120a', '#062414', '#0e3a20', '#4dff88', '#2fd16a', '#1d8a46', '#39ff7a', '#00e5ff', '#ffcc33', '#ff4d6d', '#39ff7a', '#000000']
   };
   var PALETTE_NAMES = { mono: 'Black and white', tokyo: 'Tokyo Night', dracula: 'Dracula', nord: 'Nord', gruvbox: 'Gruvbox', catppuccin: 'Catppuccin Mocha', solarized: 'Solarized Dark',
     onedark: 'One Dark', rosepine: 'Rosé Pine', everforest: 'Everforest', kanagawa: 'Kanagawa', monokai: 'Monokai',
     graphite: 'Graphite', github: 'GitHub Dark', ayu: 'Ayu Dark', terminal: 'Terminal',
-    cinema: 'Cinema', aurora: 'Aurora', synthwave: 'Synthwave', ember: 'Ember', arctic: 'Arctic', steel: 'Steel', crimson: 'Crimson', abyss: 'Abyss (OLED)' };
+    cinema: 'Cinema', aurora: 'Aurora', synthwave: 'Synthwave', ember: 'Ember', arctic: 'Arctic', steel: 'Steel', crimson: 'Crimson', abyss: 'Abyss (OLED)',
+    binge: 'Binge Red', limestream: 'Lime Stream', castle: 'Castle Night', river: 'River Blue', ultra: 'Ultra Blue', tube: 'Tube Red',
+    plumage: 'Plumage', summit: 'Summit', crunch: 'Crunch Orange', popcorn: 'Popcorn' };
   /* Category colours for a theme: the theme's own colours first (its second accent, warning, live and ok
      colours), then a fixed set; each category gets the one whose hue is furthest from the accent (the focused
      programme's colour) and from those already taken, so no two sit close together. */
@@ -2460,6 +2474,7 @@ var Views = (function () {
       full && chainOthers().length && { tab: 'Channel', label: T('Same game on another channel…'), sub: T('{n} more', { n: chainOthers().length }), action: function () { sameMenu(); } },
       L.versions(c).length ? { tab: 'Channel', label: 'Other versions…', sub: versionsSummary(c), action: function () { versionsMenu(c); } } : { tab: 'Channel', label: 'Link another version…', sub: 'a copy of this channel TiviBro didn\'t find', action: function () { linkVersionMenu(c); } },
       Player.canSwitchFormat(c) && { tab: 'Channel', label: 'Stream format…', sub: FORMAT_NAMES[Player.streamFormat(c)], action: function () { formatMenu(c); } },
+      !(typeof BoxVideo !== 'undefined' && BoxVideo.on()) && { tab: 'Channel', label: 'Player…', sub: ENGINE_SAYS[Player.channelEngine(c)], action: function () { engineMenu(c); } },
       typeof Multiview !== 'undefined' && { tab: 'Channel', label: 'Watch in Multiview', sub: playing && playing.k !== c.k ? 'with ' + L.name(playing) : 'with other channels', action: function () { var with_ = playing && playing.k !== c.k ? playing : null; if (with_) Multiview.start(with_, [c]); else Multiview.start(c, lastPlayed ? [lastPlayed] : []); } },
       c.arch && { tab: 'Channel', label: 'Watch from start', action: function () { watchFromStart(c); } },
       c.arch && { tab: 'Channel', label: 'Catch-up…', sub: c.arch + ' days', action: function () { catchupList(c); } },
@@ -2517,6 +2532,22 @@ var Views = (function () {
       { label: 'Automatic', sub: T('the playlist\'s setting ({x}), and what plays best here', { x: dflt }), current: !on, action: function () { use(''); } },
       { label: 'HLS', sub: 'copes better with a weak connection', current: on === 'hls', action: function () { use('hls'); } },
       { label: 'MPEG-TS', sub: 'usually switches channels faster', current: on === 'ts', action: function () { use('ts'); } }
+    ], null, { sub: RAW(L.name(c)) });
+  }
+  /* Which player this one channel uses (discussion #60: a channel that stalls on TiviBro's player and plays on the
+     TV's own, while the rest keep TiviBro's for audio sync).  Not on a box with its own player, which plays everything. */
+  var ENGINE_SAYS = { '': 'automatic', native: 'the TV\'s own player', mse: 'TiviBro\'s player' };
+  function engineMenu(c) {
+    var on = Player.channelEngine(c);
+    function use(v) {
+      Player.setChannelEngine(c, v);
+      U.toast(v ? T('{x} for this channel', { x: T(ENGINE_SAYS[v]) }) : T('Player back to automatic'));
+      if (playing && playing.k === c.k && mode === 'live') startChannel(c, !full);
+    }
+    UI.menu('Player', [
+      { label: 'Automatic', sub: 'Settings > Playback > Player, and what played this channel before', current: !on, action: function () { use(''); } },
+      { label: 'The TV\'s own player', sub: 'often steadier; audio sync and some subtitles don\'t work with it', current: on === 'native', action: function () { use('native'); } },
+      { label: 'TiviBro\'s player', sub: 'audio sync, live pause and the rest', current: on === 'mse', action: function () { use('mse'); } }
     ], null, { sub: RAW(L.name(c)) });
   }
   // A movie's TMDB trailer on YouTube (Hold OK on a channel showing it), or a word when TMDB has none.

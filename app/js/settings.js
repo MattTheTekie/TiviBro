@@ -69,7 +69,7 @@ var Settings = (function () {
      only to troubleshoot sit at the bottom of their page under an Advanced heading, always there, never behind
      another row.  The phone and the web editor see the same rows (rowsOf). */
   var ADV = ['Profile details', 'Start learning again', 'Start-up buffer', 'Read-ahead', 'Keep behind playhead', 'Freeze detection', 'Reconnect attempts',
-    'Player engine', 'Stream format', 'Channels with their own format', 'Connection', 'Network helper', 'Buffer meter', 'Buffer info on demand', 'When a channel stops working',
+    'Player engine', 'Channels with their own player', 'Stream format', 'Channels with their own format', 'Connection', 'Network helper', 'Buffer meter', 'Buffer info on demand', 'When a channel stops working',
     'HDR and Dolby Vision', 'Keep the picture while reconnecting', 'Black screen while switching', 'Show stream details in the info panel', 'Memory-safe playback', 'Fallback audio language',
     'Keep downloaded subtitles', 'Audio converter', 'Learn a button', 'Button tester', 'Reset every button', 'Detailed logging', 'User-Agent', 'Provider guide time offset',
     'Reset watch time', 'View network helper log', 'Clear log', 'What this TV can play', 'What this box can play', 'Report a problem in the menu', 'Count this TV in the install numbers', 'Count this box in the install numbers'];
@@ -123,12 +123,6 @@ var Settings = (function () {
     // A heading left with nothing under it goes.
     out = out.filter(function (it, i) { if (!it.head) return true; var nx = out[i + 1]; return !!(it.label === '' || (nx && !nx.head)); });
     return out.concat([head('Advanced')], adv);
-  }
-  // Only the advanced rows, under the headings they had.
-  function keepAdv(list) {
-    var out = [], hd = null;
-    (list || []).filter(Boolean).forEach(function (it) { if (it.head) hd = it; else if (advanced(it)) { if (hd) { out.push(hd); hd = null; } out.push(it); } });
-    return out;
   }
   function title(sct) { if (sct[0] === 'connect' && !phoneOK()) return 'Web editor'; return sct[0] === 'about' && typeof Update !== 'undefined' && Update.state && Update.state.state === 'available' ? sct[1] + '  ·  update ready' : sct[1]; }
   /* In the menu: the section's name in the language, and Language always says "Language" in English too,
@@ -224,8 +218,13 @@ var Settings = (function () {
       [5, 10, 30, 0], ['5 seconds', '10 seconds', '30 seconds', 'Until pressed again'], function () { return s.meterPeek == null ? 10 : +s.meterPeek; }, function (v) { s.meterPeek = v; save(); }));
     out.push(head('Player'));
     out.push(choice('Player engine',
-      'Automatic uses the built-in demuxer for fine buffer control and falls back to the TV player when a server blocks it.  TV player uses the least CPU but ignores buffer settings.',
+      'Automatic uses the built-in demuxer for fine buffer control and falls back to the TV player when a server blocks it.  TV player uses the least CPU but ignores buffer settings.  One channel can have its own: hold OK on it > Player.',
       ['auto', 'mse', 'native'], ['Automatic', 'Built-in demuxer', 'TV player'], function () { return s.engine; }, function (v) { s.engine = v; save(); Views.pipRestart(); }));
+    // Channels with a player of their own (Hold OK on a channel > Player).
+    var ownP = Object.keys(Store.edits.engineFor || {});
+    if (ownP.length) out.push(action('Channels with their own player', ownP.slice(0, 4).map(function (k) { var c = L.find(k); return c ? L.name(c) + ': ' + (Store.edits.engineFor[k] === 'native' ? T('TV player') : T('Built-in demuxer')) : ''; }).filter(Boolean).join(',  ') + (ownP.length > 4 ? '  …' : ''), function () {
+      UI.confirm('Use the Player engine above for every channel?', 'Clear ' + ownP.length + (ownP.length === 1 ? ' channel' : ' channels'), function () { Store.edits.engineFor = {}; Store.saveEdits(); build(); U.toast('Every channel uses the Player engine above'); });
+    }, function () { return String(ownP.length); }));
     // An Android box: its own player (app/js/boxvideo.js), for surround sound to the receiver and HDR.  On by default (store.js).
     if (onBox() && Platform.box) out.push(toggle('Use the box\'s own player', 'Plays with the box\'s own player: Dolby and DTS sound go to your soundbar or receiver, and HDR shows as the TV can.  New: if something won\'t play, turn it off.',
       function () { return !!s.boxPlayer; }, function (v) { s.boxPlayer = v; save(); Views.pipRestart(); }));
@@ -1822,7 +1821,7 @@ var Settings = (function () {
         ]);
       }, function () { return 'Edit'; }));
     });
-    out.push(action('Paste a comma separated list…', 'TiviMate format, for example: US: , UK: , NOW | ', function () {
+    out.push(action('Paste a comma separated list…', 'Comma separated, for example: US: , UK: , NOW | ', function () {
       UI.prompt(title + ', comma separated', Names.joinList(arr), function (v) { arr.length = 0; Names.parseList(v).forEach(function (x) { arr.push(x); }); changed(true); });
     }));
     if (arr.length) out.push(action('Clear ' + title.toLowerCase(), '', function () { UI.confirm('Clear all ' + title.toLowerCase() + '?', 'Clear', function () { arr.length = 0; changed(true); }); }));
@@ -2037,7 +2036,7 @@ var Settings = (function () {
   function groups() {
     var s = S(), out = [], hid = L.hiddenItems();
     function apply() { Store.saveSettings(); relist(); build(); }
-    out.push(page('Manage groups', 'Show or hide each group in one list, like TiviMate.  ' + hid.groups.length + ' hidden now.', 'Manage groups', manageGroups));
+    out.push(page('Manage groups', 'Show or hide each group in one list.  ' + hid.groups.length + ' hidden now.', 'Manage groups', manageGroups));
     out.push(page('Sort each group', 'The order of the channels in each group, Next event first for sports and PPV included.', 'Sort each group', groupSortPage));
     out.push(page('Rename groups', 'Give any group a name of your own, typed on the TV or the phone.', 'Rename groups', renamePage));
     var merged = L.allGroups().filter(function (g) { return L.mergedFrom(g.id).length; }).length;
@@ -2253,7 +2252,7 @@ var Settings = (function () {
         'Guide: ' + (q.name || 'playlist'), function () { return guideRows(q); }));
     });
     out.push(head('How it looks'));
-    out.push(choice('OK on a channel in the Guide', 'Preview first works like TiviMate: the first OK plays it in the corner window, the second goes fullscreen.',
+    out.push(choice('OK on a channel in the Guide', 'Preview first: the first OK plays it in the corner window, the second goes fullscreen.',
       ['preview', 'full'], ['Preview first, then fullscreen', 'Fullscreen right away'], function () { return s.guideOk === 'full' ? 'full' : 'preview'; }, function (v) { s.guideOk = v; save(); }));
     out.push(choice('Guide row size', 'A little taller rows with bigger channel names and titles, for smaller TVs or reading from across the room.  One channel fewer fits at once.', ['m', 'l', 'xl'], ['Normal', 'Bigger', 'Biggest'],
       function () { return s.guideRows || 'm'; }, function (v) { s.guideRows = v; Views.applyLook(); if (window.Guide && Guide.resize) Guide.resize(); save(); }));
@@ -2522,8 +2521,8 @@ var Settings = (function () {
     var s = S(), out = [];
     var looks = function () { return s.saverLooks || {}; };
     var getLook = function (k) { return function () { return typeof Saver !== 'undefined' && Saver.lookOn ? Saver.lookOn(k) : looks()[k] !== false; }; };
-    var setLook = function (k) { return function (v) { var o = looks(); o[k] = v; s.saverLooks = o; save(); if (v && typeof Saver !== 'undefined' && Saver.missing) Saver.footageDo(false, function () { paint(); }); }; };
-    out.push(toggle('Screensaver', 'After a while with no button pressed (never over a video that plays), a moving picture or a slow clock comes on, so an OLED screen doesn\'t wear in.  Any button brings TiviBro back.', function () { return s.saver !== 'off'; }, function (v) { s.saver = v ? 'on' : 'off'; save(); build(); }));
+    var setLook = function (k) { return function (v) { var o = looks(); o[k] = v; s.saverLooks = o; save(); if (typeof Saver !== 'undefined' && Saver.missing) Saver.footageDo(!v, function () { paint(); }); }; };
+    out.push(toggle('Screensaver', 'After a while with no button pressed (never over a video that plays), a moving picture or a slow clock comes on, so an OLED screen doesn\'t wear in.  Any button brings TiviBro back.', function () { return s.saver !== 'off'; }, function (v) { s.saver = v ? 'on' : 'off'; save(); build(); if (!v && typeof Saver !== 'undefined' && Saver.unused) Saver.footage(function () { Saver.footageDo(true); }); }));
     if (s.saver === 'off') return out;
     out.push(choice('Starts after', 'How long without a button press before it comes on.', [2, 5, 10, 15, 30], ['2 minutes', '5 minutes', '10 minutes', '15 minutes', '30 minutes'], function () { return +s.saverAfter || 5; }, function (v) { s.saverAfter = v; save(); }));
     // Just dim the screen (discussion #184): no clock or pictures, only a dark veil, as before the screensaver came in.
@@ -3870,7 +3869,6 @@ var Settings = (function () {
     ['System', ['connect', 'keys', 'backups', 'about']]];
   // A group's name in the viewer's language (written out so the text finder sees each one).
   function groupName(g) { return [T('Watching'), T('Library'), T('Personal'), T('System')][g] || T(GROUPS[g][0]); }
-  function groupOfSec(id) { for (var g = 0; g < GROUPS.length; g++) if (GROUPS[g][1].indexOf(id) >= 0) return g; return GROUPS.length - 1; }
   // Section ids in their groups' order (the ones shown), each with its group's number.
   function grouped(ids) {
     var out = [];
