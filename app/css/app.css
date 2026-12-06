@@ -2099,3 +2099,14 @@ body.ts-s #viewLive.bar .row .name{font-size:25px}
 /* Picture in picture on an Android box (boxapp.js): only the picture in the small window, no screens, menus or toasts. */
 body.box-pip>*:not(#stage){display:none!important}
 body.box-pip #stage .vid-error{display:none}
+
+
+/* Lightweight presentation profile enabled only on low-memory Android TV boxes. */
+html.tivibro-lowram *,
+html.tivibro-lowram *::before,
+html.tivibro-lowram *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+}
