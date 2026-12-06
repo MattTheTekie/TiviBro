@@ -25,7 +25,7 @@ android {
 
     defaultConfig {
         applicationId = "app.tivibro.phone"
-        minSdk = 26
+        minSdk = 25
         targetSdk = 36
         versionCode = tbVersionCode
         versionName = tbVersionName
