@@ -24,7 +24,10 @@
      POST /record/drive    { name }   the USB partition to use ('' for the first)
      POST /record/start    { url, title, channel, end, drive? }        -> { id }   (now, until end)
      POST /record/schedule { url, title, channel, start, end, drive? } -> { id }
-     POST /record/stop     { id }    (a scheduled one is cancelled)
+     POST /record/download { url, kind, title, year, ep, ext, from, meta } -> { id }   (a provider's movie or episode, below)
+     GET  /record/format                      -> { drives: [{ name, disk, sizeMB, fs, label }], job }   (formatting, below)
+     POST /record/format   { name, fs, label } -> the job (erases the drive: one partition, exfat | ntfs | vfat)
+     POST /record/stop     { id }    (a scheduled one is cancelled; a download too, its file deleted)
      POST /record/delete   { id }    (its files too)
      POST /record/convert  { id }    (to one .mp4, or .mkv, with the details inside; progress in its conv)
      GET  /record/file/<id>[?part=n]  the recording, with Range, for the player
@@ -156,7 +159,7 @@ function lengthOf(r) {
 function pub(r) {
   return { id: r.id, title: r.title, channel: r.channel, start: r.start, end: r.end, status: r.status, bytes: r.bytes || 0, parts: (r.parts || []).length,
     kind: r.kind || '', error: r.error || '', drive: r.driveName || '', startedAt: r.startedAt || 0, gaps: r.gaps || 0, dur: lengthOf(r), endedAt: r.endedAt || 0, logo: r.logo || '', key: r.key || '', desc: r.desc || '', ep: r.ep || '', meta: r.meta || null,
-    rule: r.rule || '', epk: r.epk || '',
+    rule: r.rule || '', epk: r.epk || '', dl: r.dl ? r.dlKind || 'movie' : '', total: r.total || 0,
     where: isDav(r) ? 'share' : r.parts && r.parts.length ? 'usb' : '', net: isDav(r) && /^smb:/.test(String(r.davAddr || '')) ? 'smb' : '', conv: r.conv ? { running: !!r.conv.running, pct: r.conv.pct || 0, done: r.conv.done || '', error: r.conv.error || '' } : null, folder: r.parts && r.parts[0] ? path.dirname(r.parts[0]).split(FOLDER).pop().replace(/^\//, '') : '' };
 }
 /* The drive's room (df, in the background: storage.js dfOf): free and total MB, -1 until df has answered.  Never
@@ -235,13 +238,15 @@ function nameFor(r, ext, n) {
    providers answer a channel with a redirect to a signed link, and stopping only the first request left the
    redirected one streaming with nobody reading it (a pause given up kept an account connection busy for
    minutes, until the relay gave up reconnecting it, and pushed accounts over their connection limit). */
-function get(u, cb, h) {
+// more: extra request headers (a download's Range), kept through redirects.
+function get(u, cb, h, more) {
   h = h || { req: null, dead: false, abort: function () { this.dead = true; try { if (this.req) this.req.abort(); } catch (e) {} } };
   if (h.dead) return h;
-  var o = URL_.parse(u);
-  var req = h.req = http.get({ hostname: o.hostname, port: o.port, path: o.path, headers: { 'User-Agent': 'TiviBro recorder', 'Connection': 'close' } }, function (res) {
+  var o = URL_.parse(u), hd = { 'User-Agent': 'TiviBro recorder', 'Connection': 'close' };
+  for (var k in more || {}) hd[k] = more[k];
+  var req = h.req = http.get({ hostname: o.hostname, port: o.port, path: o.path, headers: hd }, function (res) {
     if (h.dead) { res.resume(); req.abort(); return; }
-    if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) { res.resume(); return get(URL_.resolve(u, res.headers.location), cb, h); }
+    if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) { res.resume(); return get(URL_.resolve(u, res.headers.location), cb, h, more); }
     cb(null, res, u);
   });
   req.on('error', function (e) { if (!h.dead) cb(e); });
@@ -370,6 +375,8 @@ function halt(r) {
   var R = run[r.id]; if (!R) return;
   R.stopped = true; clearTimeout(R.endT);
   try { if (R.feed) R.feed.close(); } catch (e) {}
+  try { if (R.req) R.req.abort(); } catch (e) {}           // a download's request
+  clearTimeout(R.again);
   // On the share, the last part's upload finishes first; filing it waits for that (tidy).
   if (R.dav && R.out) { r.uploading = true; try { R.out.end(function () { r.uploading = false; save(); tidy(r); }); } catch (e) { r.uploading = false; } }
   else { try { if (R.out) R.out.end(); } catch (e) {} }
@@ -385,6 +392,7 @@ function finish(r) {
   save(); tidy(r); keepOnly(r);
 }
 function fail(r, why) {
+  if (r.dl) return dlFail(r, why);
   if (!r.endedAt && r.startedAt) r.endedAt = Date.now();
   halt(r);
   r.status = r.bytes > 0 ? 'done' : 'failed'; r.error = why;
@@ -434,12 +442,13 @@ function clean(s) { return String(s || '').replace(/[\\\/:*?"<>|\x00-\x1f]+/g, '
 function metaOf(r) { return r.meta && !r.meta.miss ? r.meta : null; }
 function epOf(r) { var m = /S(\d{1,3})\s*E(\d{1,4})/i.exec(r.ep || ''); return m ? { s: +m[1], e: +m[2] } : null; }
 // TMDB's answer is a movie unless it says show (its shows carry kind "show"; movies none).
-function isMovie(r) { var m = metaOf(r); return !!m && !r.ep && !/show|season|episode|tv/i.test(m.kind || ''); }
+function isMovie(r) { if (r.dlKind) return r.dlKind === 'movie'; var m = metaOf(r); return !!m && !r.ep && !/show|season|episode|tv/i.test(m.kind || ''); }   // a download says what it is
 function pad2(x) { return (x < 10 ? '0' : '') + x; }
 function libPlace(r) {
   var m = metaOf(r), d = new Date(r.startedAt || r.start || Date.now());
   var date = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
   if (isMovie(r)) {
+    m = m || { year: r.year };
     var t = clean(m.title || r.title) || 'Recording', y = /^\d{4}$/.test(String(m.year || '')) ? ' (' + m.year + ')' : '';
     return { dir: ['Movies', t + y], base: t + y, movie: true };
   }
@@ -465,7 +474,7 @@ function nfo(r, pl) {
     ? tag('title', m.title || r.title) + tag('year', m.year) + tag('plot', plot) + tag('genre', m.genre) + tag('rating', m.rating) + tag('runtime', m.runtime) + tag('studio', r.channel) + tag('dateadded', aired)
     : tag('title', pl.ep ? r.title + ' ' + (r.ep || '') : r.title + ' ' + aired) + tag('showtitle', r.title) + (pl.ep ? tag('season', pl.ep.s) + tag('episode', pl.ep.e) : '') + tag('plot', r.desc || plot) + tag('aired', aired) + tag('genre', m.genre) + tag('studio', r.channel);
   var root = pl.movie ? 'movie' : 'episodedetails';
-  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<!-- Recorded by TiviBro from ' + xml(r.channel) + ' -->\n<' + root + '>\n' + body + '</' + root + '>\n';
+  return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<!-- ' + (r.dl ? 'Downloaded by TiviBro from ' : 'Recorded by TiviBro from ') + xml(r.channel) + ' -->\n<' + root + '>\n' + body + '</' + root + '>\n';
 }
 function fetchTo(u, file, cb) {
   var done = false, end = function (e) { if (done) return; done = true; if (e) { try { fs.unlinkSync(file + '.tmp'); } catch (x) {} } cb(e); };
@@ -579,7 +588,7 @@ function tagsFor(r, mkv) {
   var m = metaOf(r) || {}, pl = libPlace(r), d = new Date(r.startedAt || r.start || Date.now()), t = [];
   var add = function (k, v) { if (v || v === 0) t.push('-metadata', k + '=' + String(v).slice(0, 1000)); };
   add('title', pl.movie ? (m.title || r.title) : pl.ep ? r.title + ' ' + r.ep : r.title + ' ' + d.toDateString());
-  add('date', m.year || d.getFullYear()); add('genre', m.genre); add('comment', 'Recorded by TiviBro from ' + r.channel);
+  add('date', m.year || d.getFullYear()); add('genre', m.genre); add('comment', (r.dl ? 'Downloaded by TiviBro from ' : 'Recorded by TiviBro from ') + r.channel);
   add('description', String(m.plot || r.desc || '').slice(0, 250)); add('synopsis', m.plot || r.desc);
   if (!pl.movie) { add('show', r.title); add('network', r.channel); if (pl.ep) { add('season_number', pl.ep.s); add('episode_sort', pl.ep.e); add('episode_id', r.ep); } }
   if (!mkv) add('media_type', pl.movie ? 9 : 10);
@@ -619,7 +628,8 @@ function convert(r) {
   if (r.status !== 'done' || !(r.parts || []).length) return 'only a finished recording';
   if (isDav(r)) return 'a recording on a network share can\'t be converted on the TV (it would have to come down and go back up)';
   if (r.conv && r.conv.running) return '';
-  if (r.kind === 'mkv' || (r.kind === 'mp4' && r.conv && r.conv.done)) return 'it\'s converted already';
+  if (r.dl ? r.conv && r.conv.done : r.kind === 'mkv' || (r.kind === 'mp4' && r.conv && r.conv.done)) return 'it\'s converted already';
+  if (r.dl && r.status !== 'done') return 'only a finished download';
   if (r.kind === 'mp4' && r.parts.length > 1) return 'a recording in parts from an MP4 channel can\'t be joined';
   var Ff = require('./ffmpeg'), bin = Ff.binary();
   if (!bin) return 'TiviBro\'s converter isn\'t on this TV yet (it unpacks a minute after the start)';
@@ -655,7 +665,7 @@ function convert(r) {
     if (!byId(r.id)) return dropCover();
     var ext = mkv ? '.mkv' : '.mp4', tmp = path.join(dir, '.' + base + '.part' + ext), err = '', withCover = !mkv && !!cover;
     r.conv.tmp = tmp; r.conv.as = mkv ? 'mkv' : 'mp4';
-    var fromFile = r.kind === 'mp4' ? r.parts[0] : '';
+    var fromFile = r.kind === 'mp4' || (r.dl && r.kind !== 'ts') ? r.parts[0] : '';   // a downloaded file is read as it is
     var p; try { p = cp.spawn('nice', ['-n', '10', bin].concat(convArgs(r, tmp, mkv, poster, hevc, fromFile, withCover ? cover : '', nv)), { stdio: [fromFile ? 'ignore' : 'pipe', 'ignore', 'pipe'] }); }
     catch (e) { return end('the converter didn\'t start: ' + e.message); }
     conv[r.id] = p;
@@ -707,14 +717,297 @@ function convert(r) {
   return '';
 }
 
+/* ---------- downloads: a provider's movie or episode to the USB drive or a network share (discussion #94) ----------
+   Kept in the list with the recordings (r.dl), so the Recordings screen, the phone and Convert to MP4 work the same.
+   The file as the provider has it (MKV, MP4, AVI...), in one piece, written as it arrives through the relay.  A
+   dropped connection, or the helper starting again, picks up where it stopped (an HTTP Range from the bytes on the
+   drive), up to DL_TRIES in a row.  Filed like a recording when done: Movies/<Title (Year)>/ or TV/<Show>/, with its
+   .nfo and poster.
+   On a network share (Settings > Recording > Network share; where recordings go, or no USB drive): uploaded as it
+   comes (recdav.js, recsmb.js).  A Windows share picks up where the share's copy ends; WebDAV can't add to a file,
+   so there a dropped connection starts it over. */
+var DL_TRIES = 8, DL_WAIT = +(process.env.TIVIBRO_DL_WAIT_MS || 5000);
+function addDownload(q) {
+  var now = Date.now(), ext = String(q.ext || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'mp4';
+  var r = { id: newId(), dl: true, dlKind: q.kind === 'episode' ? 'episode' : 'movie', url: String(q.url), kind: ext, title: String(q.title || 'Download').slice(0, 200),
+    ep: String(q.ep || '').slice(0, 40), year: /^\d{4}$/.test(String(q.year || '')) ? String(q.year) : '', channel: String(q.from || '').slice(0, 200), desc: String(q.desc || '').slice(0, 1500),
+    logo: String(q.logo || '').slice(0, 500), meta: cleanMeta(q.meta), start: now, end: now + 365 * 86400000, status: 'recording', drive: q.drive ? String(q.drive) : '',
+    dest: q.dest === 'share' ? 'share' : '', bytes: 0, parts: [] };
+  load().recs.push(r); save();
+  beginDl(r);
+  return r;
+}
+function beginDl(r) {
+  if (run[r.id]) return;
+  var drive = r.drive, all = drives(), tg = target();
+  // To the share: asked for (Record to: Network share) or no USB drive; once begun there, it carries on there.
+  if (r.parts.length ? isDav(r) : tg && (r.dest === 'share' || !all.length)) return beginDlShare(r, tg);
+  if (r.parts.length) drive = all.filter(function (d) { return r.parts[0].indexOf(d.dir + path.sep) === 0; }).map(function (d) { return d.dir; })[0] || '';
+  else if (!drive || !all.some(function (d) { return d.dir === drive; })) drive = all.length ? all[0].dir : '';
+  if (!drive) return fail(r, r.parts.length ? 'the USB drive it was going to is gone' : 'no USB drive TiviBro can write to');
+  var sp = space(drive);
+  if (sp.freeMB >= 0 && sp.freeMB < LOW_MB) return fail(r, 'the USB drive is full');
+  var fdir; try { fdir = folderOn(drive); } catch (e) { return fail(r, driveError(e)); }
+  var R = run[r.id] = { dir: fdir, out: null, stopped: false, init: null, tries: 0, media: all.some(function (d) { return d.dir === drive && d.media; }) };
+  r.driveName = path.basename(drive); r.status = 'recording'; r.startedAt = r.startedAt || Date.now();
+  note('info', 'download started', { title: r.title, drive: r.driveName, from: r.bytes ? Math.round(r.bytes / 1048576) + ' MB' : 'the start' });
+  dlGo(r, R);
+}
+// The same on the network share: its folder made first, then from what the share has of it.
+function beginDlShare(r, tg) {
+  if (!tg || r.davAddr && tg.address !== r.davAddr) return fail(r, 'the network share it was going to isn\'t chosen any more');
+  var R = run[r.id] = { dav: tg, dir: FOLDER, out: null, stopped: false, init: null, tries: 0 };
+  r.davAddr = tg.address; r.driveName = tg.name || 'network share'; r.status = 'recording'; r.startedAt = r.startedAt || Date.now();
+  note('info', 'download started', { title: r.title, to: 'share', from: r.bytes ? Math.round(r.bytes / 1048576) + ' MB' : 'the start' });
+  Net(tg).mkdirs(tg, FOLDER, function (e) {
+    if (R.stopped) return;
+    if (e) return dlRetry(r, R, 'the share: ' + e.message);
+    dlGo(r, R);
+  });
+  save();
+}
+/* How much of it is kept, then cb(): the file's size on the drive; on a Windows share what the share has (what was on
+   its way when the connection dropped can be lost); on WebDAV nothing (it starts over, a PUT can't add). */
+function dlHave(r, R, cb) {
+  if (!R.dav) { try { r.bytes = r.parts.length ? fs.statSync(r.parts[0]).size : 0; } catch (e) { r.bytes = 0; } return cb(); }
+  if (!r.parts.length || Net(R.dav) !== Rsmb) { r.bytes = 0; return cb(); }
+  Net(R.dav).size(R.dav, relOf(r.parts[0]), function (n) { r.bytes = n > 0 ? n : 0; cb(); });
+}
+/* The file it writes into, opened to add to what's there.  On a box's shared Movies folder Android takes only
+   video files, so the unfinished file there ends in the video's own extension (".<id>.part.mkv"), as on a share
+   (a media server there sees it as a video and leaves it alone while it's hidden). */
+function dlOut(r, R) {
+  if (R.out) return;
+  if (R.dav) {
+    if (!r.parts.length) r.parts = ['dav:' + FOLDER + '/.' + r.id + '.part.' + r.kind];
+    var my = R.att;
+    R.out = Net(R.dav).upload(R.dav, relOf(r.parts[0]), function (e) { if (my === R.att) dlRetry(r, R, 'the share: ' + (e && e.message || 'stopped')); }, r.bytes || 0);
+    return;
+  }
+  if (!r.parts.length) r.parts = [path.join(R.dir, '.' + r.id + (R.media ? '.part.' + r.kind : '.' + r.kind + '.part'))];
+  R.out = fs.createWriteStream(r.parts[0], { flags: 'a' }); R.partBytes = r.bytes || 0;
+  R.out.on('error', function (e) { fail(r, e.code === 'EFBIG' ? 'the drive is FAT32, which holds files up to 4 GB: format it as exFAT or NTFS' : driveError(e)); });
+}
+/* One request, from the bytes already on the drive.  A server that ignores the Range starts the file over. */
+function dlGo(r, R) {
+  if (R.stopped) return;
+  dlHave(r, R, function () { if (!R.stopped) dlFrom(r, R); });
+}
+// The request itself, from r.bytes.
+function dlFrom(r, R) {
+  if (r.total && r.bytes >= r.total) return dlDone(r, R);
+  var from = r.bytes, my = R.att = (R.att || 0) + 1;      // this try: anything from an earlier one is ignored
+  var again = function (why) { if (my === R.att) dlRetry(r, R, why); };
+  R.req = get(r.url, function (e, res) {
+    if (R.stopped || my !== R.att) { if (res) res.resume(); return; }
+    if (e) return again(e.message);
+    if (res.statusCode !== 200 && res.statusCode !== 206) { res.resume(); return res.statusCode >= 400 && res.statusCode < 500 && res.statusCode !== 429 && res.statusCode !== 408 ? fail(r, 'the provider answered ' + res.statusCode) : again('HTTP ' + res.statusCode); }
+    var size = +res.headers['content-length'] || 0, cr = /\/(\d+)\s*$/.exec(res.headers['content-range'] || '');
+    if (res.statusCode === 200 && from > 0) {
+      // The provider sent it from the start: the file starts over.
+      note('info', 'download: the provider started it over (no resume there)', { title: r.title });
+      try { if (R.out) (R.out.abort || R.out.end).call(R.out); } catch (x) {} R.out = null;
+      if (!R.dav) { try { fs.truncateSync(r.parts[0], 0); } catch (x) {} }      // a share's copy is written again from 0
+      r.bytes = 0;
+    }
+    r.total = cr ? +cr[1] : res.statusCode === 200 ? size : (r.total || 0);
+    dlOut(r, R); R.tries = 0; save();
+    res.on('data', function (c) {
+      if (R.stopped || my !== R.att) return;
+      r.bytes += c.length;
+      if (!R.out.write(c)) { res.pause(); (R.out.drain ? R.out.drain.bind(R.out) : R.out.once.bind(R.out, 'drain'))(function () { res.resume(); }); }
+    });
+    var cut = false;
+    res.on('aborted', function () { cut = true; again('the connection was cut'); });
+    res.on('end', function () {
+      if (R.stopped || cut || my !== R.att) return;
+      // Without a size from the provider, an end is the end; with one, short of it is a dropped connection.
+      if (r.total && r.bytes < r.total) return again('the connection ended early');
+      R.att++; R.out.end(function (e3) {
+        R.out = null;
+        if (e3 && R.dav) return dlRetry(r, R, 'the share: ' + e3.message);      // the share didn't keep the end
+        dlDone(r, R);
+      });
+    });
+    res.on('error', function (e2) { again(e2.message); });
+  }, null, from > 0 ? { Range: 'bytes=' + from + '-' } : null);
+}
+function dlRetry(r, R, why) {
+  if (R.stopped) return;
+  R.att++;                                                  // the try that failed is done with
+  if (++R.tries > DL_TRIES) return fail(r, 'the download kept stopping (' + why + ')');
+  if (R.tries === 1 || R.tries % 4 === 0) note('warn', 'download: picking it up again', { title: r.title, e: why, tries: R.tries });
+  try { if (R.req) R.req.abort(); } catch (e) {}
+  var later = function () { if (!R.stopped) R.again = setTimeout(function () { dlGo(r, R); }, DL_WAIT * R.tries); };
+  // On a share what came so far is finished there first, so the next try carries on from what the share kept.
+  var w = R.out; R.out = null;
+  if (w && R.dav) { var once = false; return w.end(function () { if (!once) { once = true; later(); } }); }
+  try { if (w) w.end(); } catch (e) {}
+  later();
+}
+// Finished: the file gets its real name (tidy files it in Movies or TV).
+function dlDone(r, R) {
+  var name = clean(r.title + (r.ep ? ' ' + r.ep : '')) + '.' + r.kind;
+  if (R.dav) {
+    r.psize = [r.bytes];                                                      // its size there, for playing it back
+    var to2 = FOLDER + '/' + name, t = R.dav;
+    if (relOf(r.parts[0]) === to2) return finish(r);
+    return Net(t).move(t, relOf(r.parts[0]), to2, function (e) {
+      if (e) note('warn', 'download: could not rename it on the share', { title: r.title, e: e.message }); else r.parts = ['dav:' + to2];
+      finish(r);
+    });
+  }
+  var to = path.join(R.dir, name);
+  try { if (r.parts[0] !== to) { fs.renameSync(r.parts[0], to); r.parts = [to]; } } catch (e) { note('warn', 'download: could not rename it', { title: r.title, e: e.code || e.message }); }
+  finish(r);
+}
+// A download that couldn't finish: failed, and what came of it deleted (half a film isn't kept or filed).
+function dlFail(r, why) {
+  dlDrop(r);
+  r.status = 'failed'; r.error = why; r.endedAt = Date.now(); save();
+  note('warn', 'download failed', { title: r.title, e: why });
+}
+// Its request and upload stopped, its files deleted (on the drive or the share).
+function dlDrop(r) {
+  var R = run[r.id];
+  if (R && R.out && R.out.abort) { try { R.out.abort(); } catch (e) {} R.out = null; }      // a share's upload: dropped, not finished
+  halt(r);
+  (r.parts || []).forEach(function (f) {
+    if (isDavPath(f)) { var t = davFor(r); return Net(t).del(t, relOf(f), function () {}); }
+    try { fs.unlinkSync(f); } catch (e) {}
+  });
+  r.parts = []; r.bytes = 0;
+}
+// Stopped by hand: nothing half done is kept.
+function dlCancel(r) {
+  dlDrop(r);
+  r.status = 'cancelled'; r.endedAt = Date.now(); save();
+  note('info', 'download cancelled', { title: r.title });
+}
+
+/* ---------- formatting a USB drive (Settings > Recording > Format a USB drive) ----------
+   As root only (the recording agent on a rooted TV): the drive's own disk is unmounted everywhere webOS mounted it
+   (the TV and every app jail keep a copy; LG's own format, luna pdm/format, ran mkfs while those still held it and
+   failed on a C2, leaving the drive unmounted), its start zeroed, given one partition, and formatted.  Then it's
+   "plugged in again" by the kernel's own events (replug), so webOS mounts it; if that doesn't take, the app says to
+   unplug it and plug it back in.  Never an internal disk: only
+   /dev/sd[a-z] that the kernel says is removable or sits on USB.  Refused while anything records, downloads or
+   pauses.  Plain child processes in the background (never waited on: issue #296). */
+var FMT = { exfat: { type: '7', mk: ['mkfs.exfat', '-L'] }, ntfs: { type: '7', mk: ['mkntfs', '-Q', '-F', '-L'] }, vfat: { type: 'c', mk: ['mkfs.vfat', '-F', '32', '-n'] } };
+var fmtJob = null;
+// A program by name, where webOS keeps it (the agent's PATH can be short).
+function bin(n) { var dirs = ['/usr/sbin', '/sbin', '/usr/bin', '/bin']; for (var i = 0; i < dirs.length; i++) { var f = path.join(dirs[i], n); if (fs.existsSync(f)) return f; } return ''; }
+function mounts() { try { return fs.readFileSync('/proc/mounts', 'utf8').split('\n').map(function (l) { var p = l.split(' '); return { dev: p[0], at: (p[1] || '').replace(/\\040/g, ' '), fs: p[2] }; }); } catch (e) { return []; } }
+// The USB disk a drive (a mounted partition) is on: { disk: 'sda', dev, fs, sizeMB }, or null for anything else.
+function diskOf(dir) {
+  var m = mounts().filter(function (x) { return x.at === dir; })[0];
+  var d = m && /^\/dev\/(sd[a-z])(\d*)$/.exec(m.dev);
+  if (!d) return null;
+  var sys = '/sys/block/' + d[1], usb = false, removable = false;
+  try { usb = /\/usb\d*\//.test(fs.realpathSync(sys)); } catch (e) {}
+  try { removable = fs.readFileSync(sys + '/removable', 'utf8').trim() === '1'; } catch (e) {}
+  if (!usb && !removable) return null;
+  var size = 0; try { size = Math.round(+fs.readFileSync(sys + '/size', 'utf8') * 512 / 1048576); } catch (e) {}
+  return { disk: d[1], dev: m.dev, fs: m.fs, sizeMB: size };
+}
+function cleanLabel(l) { return String(l || 'TIVIBRO').toUpperCase().replace(/[^A-Z0-9_-]/g, '').slice(0, 11) || 'TIVIBRO'; }
+// One step: cb(null) or cb(message), with what the program said.
+// cb(null, what it printed) or cb(message).
+function step(args, input, cb) {
+  var p, out = '', done = false, end = function (e) { if (!done) { done = true; cb(e, out); } };
+  try { p = cp.spawn(args[0], args.slice(1), { stdio: ['pipe', 'pipe', 'pipe'] }); } catch (e) { return end(e.message); }
+  var t = setTimeout(function () { try { p.kill('SIGKILL'); } catch (e) {} end(path.basename(args[0]) + ' took too long'); }, 10 * 60000);
+  p.stdout.on('data', function (d) { if (out.length < 4000) out += d; });
+  p.stderr.on('data', function (d) { if (out.length < 4000) out += d; });
+  p.on('error', function (e) { clearTimeout(t); end(e.message); });
+  p.on('close', function (code) { clearTimeout(t); end(code === 0 ? null : path.basename(args[0]) + ': ' + (out.trim().split('\n').pop() || 'stopped (' + code + ')').slice(0, 200)); });
+  if (input) p.stdin.end(input); else p.stdin.end();
+}
+/* webOS's eject of the USB device a drive is on (luna pdm: its deviceNum from the drive's mount).  cb(ejected). */
+function pdmEject(lsend, dir, cb) {
+  step([lsend, '-n', '1', '-w', '15000', 'luna://com.webos.service.pdm/getAttachedStorageDeviceList', '{"subscribe":false}'], null, function (e, out) {
+    var num = null;
+    try { (JSON.parse(out).storageDeviceList || []).forEach(function (dv) { (dv.storageDriveList || []).forEach(function (x) { if (x.mountName === dir) num = dv.deviceNum; }); }); } catch (x) {}
+    if (num == null) return cb(false);
+    step([lsend, '-n', '1', '-w', '30000', 'luna://com.webos.service.pdm/eject', JSON.stringify({ deviceNum: num })], null, function (e2, out2) { cb(!e2 && /"returnValue":\s*true/.test(out2 || '')); });
+  });
+}
+/* The drive "plugged in again" without touching it: the kernel's own remove and add events for its USB device, then
+   for the disk and its partition, which webOS's device manager takes as a new drive and mounts (on a C2 it ignored
+   add events alone).  It asks "browse the files?" as for any drive plugged in.  cb(mounted), after up to 20 s. */
+function replug(disk, part, cb) {
+  var usb = '';
+  try { var r = fs.realpathSync('/sys/block/' + disk + '/device').split('/'); for (var i = r.length - 1; i >= 0; i--) if (/^\d+-[\d.]+$/.test(r[i])) { usb = r.slice(0, i + 1).join('/'); break; } } catch (e) {}
+  var ev = function (f, what) { try { fs.writeFileSync(f, what); } catch (e) {} };
+  var mounted = function () { return mounts().some(function (m) { return m.dev === part; }); };
+  if (usb) ev(usb + '/uevent', 'remove');
+  setTimeout(function () {
+    if (usb) ev(usb + '/uevent', 'add');
+    setTimeout(function () {
+      ev('/sys/block/' + disk + '/uevent', 'add'); ev('/sys/block/' + disk + '/' + path.basename(part) + '/uevent', 'add');
+      var n = 0; (function look() { if (mounted()) return cb(true); if (++n > 40) return cb(false); setTimeout(look, 500); })();
+    }, 2000);
+  }, 2000);
+}
+// The job (or { error }): checks first, then the steps one after another in the background (fmtJob says where).
+function formatDrive(q) {
+  if (fmtJob && fmtJob.status === 'running') return { error: 'A drive is being formatted already.' };
+  if (!AGENT || (process.getuid && process.getuid() !== 0)) return { error: 'Formatting needs a rooted TV (the Homebrew Channel).' };
+  var f = FMT[q.fs]; if (!f) return { error: 'Pick exFAT, NTFS or FAT32.' };
+  var d = drives().filter(function (x) { return x.name === q.name; })[0];
+  if (!d) return { error: 'That drive isn\'t plugged in any more.' };
+  var dk = diskOf(d.dir); if (!dk) return { error: 'TiviBro only formats USB drives, and this isn\'t one.' };
+  if (Object.keys(run).length || Object.keys(TS._sessions || {}).length) return { error: 'Something is recording, downloading or paused on a drive.  Stop it first.' };
+  var need = ['umount', 'dd', 'sfdisk', 'luna-send', f.mk[0]].filter(function (n) { return !bin(n); });
+  if (need.length) return { error: 'This TV doesn\'t have ' + need.join(', ') + ', which formatting needs.' };
+  var dev = '/dev/' + dk.disk, part = dev + '1', label = cleanLabel(q.label), big = dk.sizeMB > 2 * 1024 * 1024;
+  fmtJob = { status: 'running', name: d.name, disk: dk.disk, fs: q.fs, label: label, step: 'unmount', at: Date.now() };
+  note('info', 'formatting a USB drive', { drive: d.name, disk: dk.disk, sizeMB: dk.sizeMB, from: dk.fs, to: q.fs });
+  var lsend = bin('luna-send');
+  var steps = [
+    // webOS's own eject first (PDM: every copy unmounted cleanly, and it knows the drive was let go of, so plugging it
+    // back in below brings no "unplug USB storage safely" warning).
+    { what: 'unmount', fn: function (cb) { pdmEject(lsend, d.dir, function () { cb(); }); } },
+    // Whatever is still mounted (the eject failed, or an older webOS), the deepest first; lazily, so an app's copy lets go.
+    { what: 'unmount', fn: function (cb) {
+      var ats = mounts().filter(function (m) { return m.dev.indexOf(dev) === 0; }).map(function (m) { return m.at; }).sort(function (a, b) { return b.length - a.length; });
+      (function one() { var a = ats.shift(); if (!a) return cb(); step([bin('umount'), '-l', a], null, function () { one(); }); })();
+    } },
+    /* The old partition table and file system signatures cleared by zeroing the drive's first 8 MB.  Not wipefs: it
+       also reads the drive's last sectors, and a cheap stick on a C2 dropped off the USB bus right there. */
+    { what: 'wipe', args: [bin('dd'), 'if=/dev/zero', 'of=' + dev, 'bs=1048576', 'count=8', 'conv=fsync'] },
+    // One partition over the whole drive: MBR up to 2 TB, GPT past it (Microsoft basic data either way).
+    { what: 'partition', args: [bin('sfdisk'), '-q', dev], input: big ? 'label: gpt\nstart=2048, type=EBD0A0A2-B9E5-4433-87C0-68B6B72699C7\n' : 'label: dos\nstart=2048, type=' + f.type + '\n' },
+    { what: 'wait', wait: part },
+    { what: 'format', args: [bin(f.mk[0])].concat(f.mk.slice(1)).concat([label, part]) },
+    // As if it were plugged in again, so webOS mounts it: done when it's mounted, else the app says to replug it.
+    { what: 'mount', fn: function (cb) { replug(dk.disk, part, function (ok) { fmtJob.mounted = ok; cb(); }); } }
+  ];
+  (function next() {
+    var s = steps.shift();
+    if (!s) {
+      fmtJob.status = 'done'; fmtJob.step = ''; fmtJob.endedAt = Date.now();
+      // What TiviBro had on it is gone: its recordings and downloads leave the list.
+      state.recs = state.recs.filter(function (r) { return !(r.parts || []).some(function (x) { return x.indexOf(d.dir + path.sep) === 0; }); }); save();
+      return note('info', 'USB drive formatted', { drive: d.name, as: q.fs, ms: Date.now() - fmtJob.at });
+    }
+    fmtJob.step = s.what;
+    if (s.wait) { var n = 0; return (function look() { if (fs.existsSync(s.wait)) return next(); if (++n > 40) return stop('the new partition didn\'t show up'); setTimeout(look, 250); })(); }
+    if (s.fn) return s.fn(function (e) { if (e) return stop(e); next(); });
+    step(s.args, s.input, function (e) { if (e) return stop(e); next(); });
+  })();
+  function stop(why) { fmtJob.status = 'failed'; fmtJob.error = why; fmtJob.endedAt = Date.now(); note('warn', 'formatting a USB drive failed', { drive: d.name, step: fmtJob.step, e: why }); }
+  return fmtJob;
+}
+
 /* ---------- the clock: scheduled ones start, recording ones end ---------- */
 function tick() {
   var now = Date.now();
   load().recs.forEach(function (r) {
     if (r.status === 'scheduled' && r.start <= now && r.end > now) begin(r);
     else if (r.status === 'scheduled' && r.end <= now) { r.status = 'missed'; r.error = 'TiviBro\'s helper wasn\'t running at that time'; save(); }
-    else if (r.status === 'recording' && r.end <= now) finish(r);
-    else if (r.status === 'recording' && !run[r.id]) begin(r);
+    else if (r.status === 'recording' && r.end <= now && !r.dl) finish(r);
+    else if (r.status === 'recording' && !run[r.id]) (r.dl ? beginDl : begin)(r);
   });
 }
 function start(opts) {
@@ -820,7 +1113,7 @@ function serveFile(req, res, ALLOW, r, part) {
 /* ---------- the agent (rooted TVs) ---------- */
 /* Raised whenever record-agent.js or what it runs changes in a way an old agent would miss (2: it keeps the helper up
    for the phone app; 3: recordings filed for media servers, Convert to MP4; 4: recording to a WebDAV share; 5: to a Windows share, and live pause there; 6: subtitle files on a USB drive; 7: a pause's redirected connection closed when it stops; 8: the USB partition to use, POST /record/drive).  The version can't tell: every alpha is 0.6.0 to the helper. */
-var AGENT_REV = 8;
+var AGENT_REV = 9;   // 9: downloads and formatting
 function agentUp(cb) {
   var r = http.get({ hostname: '127.0.0.1', port: AGENT_PORT, path: '/record/ping', headers: { 'X-TiviBro-Ctl': agentKey() } }, function (res) {
     var b = ''; res.on('data', function (d) { b += d; });
@@ -887,6 +1180,11 @@ function handleHere(req, res, ALLOW) {
   // rev: what the agent does (AGENT_REV), so a helper from a newer TiviBro restarts an old agent; busy: not while it records or buffers.
   if (req.method === 'GET' && p === '/record/ping') return send(res, ALLOW, 200, { ok: true, agent: AGENT, rev: AGENT_REV,
     busy: load().recs.some(function (r) { return r.status === 'recording'; }) || Object.keys(TS._sessions).some(function (k) { return !TS._sessions[k].stopped; }) });
+  // The USB drives that can be formatted (as root, on USB), with their size and what they are now, and the last job.
+  if (req.method === 'GET' && p === '/record/format') {
+    var can = AGENT && !(process.getuid && process.getuid() !== 0);
+    return send(res, ALLOW, 200, { can: can, job: fmtJob, drives: can ? drives().map(function (x) { var k = diskOf(x.dir); return k ? { name: x.name, disk: k.disk, sizeMB: k.sizeMB, fs: k.fs } : null; }).filter(Boolean) : [] });
+  }
   if (req.method === 'GET' && p === '/record/drives') { var dv = drives(); return send(res, ALLOW, 200, { drives: dv, skipped: seen, uid: process.getuid ? process.getuid() : null, gids: process.getgroups ? process.getgroups() : null }); }
   if (req.method === 'GET' && p === '/record/list') {
     tick();
@@ -977,6 +1275,12 @@ function handleHere(req, res, ALLOW) {
       var tp = load().target; if (!tp) return send(res, ALLOW, 404, { error: 'no network share chosen' });
       tp.pause = !!q.on; save(); return send(res, ALLOW, 200, { ok: true, pause: tp.pause });
     }
+    if (p === '/record/format') { var fj = formatDrive(q); return fj.error ? send(res, ALLOW, 409, fj) : send(res, ALLOW, 200, fj); }
+    if (p === '/record/download') {
+      if (!okUrl(q.url)) return send(res, ALLOW, 400, { error: 'not a relayed address' });
+      if (!drives().length && !target()) return send(res, ALLOW, 409, { error: 'Plug in a USB drive, or choose a network share in Settings > Recording, to download to.', code: 'nodrive' });
+      return send(res, ALLOW, 200, pub(addDownload(q)));
+    }
     if (p === '/record/start' || p === '/record/schedule') {
       if (!okUrl(q.url)) return send(res, ALLOW, 400, { error: 'not a relayed address' });
       if (!(+q.end > Date.now())) return send(res, ALLOW, 400, { error: 'it ends in the past' });
@@ -1008,6 +1312,7 @@ function handleHere(req, res, ALLOW) {
     var r = byId(String(q.id || ''));
     if (!r) return send(res, ALLOW, 404, { error: 'no such recording' });
     if (p === '/record/stop') {
+      if (r.dl && r.status === 'recording') { dlCancel(r); return send(res, ALLOW, 200, pub(r)); }
       if (r.status === 'scheduled') { r.status = 'cancelled'; save(); }
       else if (r.status === 'recording') { r.end = Date.now(); finish(r); }
       return send(res, ALLOW, 200, pub(r));
@@ -1023,6 +1328,8 @@ function handleHere(req, res, ALLOW) {
 /* A recording and its files gone (Delete, or a rule's "keep the last N"): on the share, or the drive with the folders
    it leaves empty (a show's poster.jpg alone counts as nothing). */
 function drop(r) {
+  // A download still on its way to the share: its upload dropped, so it doesn't land after its file is deleted.
+  var R0 = run[r.id]; if (r.dl && R0 && R0.out && R0.out.abort) { try { R0.out.abort(); } catch (e) {} R0.out = null; }
   halt(r);
   if (isDav(r)) {
     var dt = davFor(r), ddir = {};

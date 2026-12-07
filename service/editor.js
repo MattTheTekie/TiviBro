@@ -65,7 +65,7 @@ function summary(b) {
 }
 function isBackup(b) { return !!(b && b.app === 'TiviBro' && b.kind === 'backup' && b.settings && Array.isArray(b.settings.playlists)); }
 
-var STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/index.html': ['index.html', 'text/html; charset=utf-8'], '/names.js': ['names.js', 'application/javascript; charset=utf-8'], '/links.js': ['links.js', 'application/javascript; charset=utf-8'], '/events.js': ['events.js', 'application/javascript; charset=utf-8'], '/tidy.js': ['tidy.js', 'application/javascript; charset=utf-8'],
+var STATIC = { '/': ['index.html', 'text/html; charset=utf-8'], '/index.html': ['index.html', 'text/html; charset=utf-8'], '/names.js': ['names.js', 'application/javascript; charset=utf-8'], '/links.js': ['links.js', 'application/javascript; charset=utf-8'], '/plread.js': ['plread.js', 'application/javascript; charset=utf-8'], '/plrules.js': ['plrules.js', 'application/javascript; charset=utf-8'], '/events.js': ['events.js', 'application/javascript; charset=utf-8'], '/tidy.js': ['tidy.js', 'application/javascript; charset=utf-8'],
   '/tmdb.svg': ['tmdb.svg', 'image/svg+xml'], '/favicon.png': ['favicon.png', 'image/png'], '/favicon.ico': ['favicon.png', 'image/png'], '/wordmark.png': ['wordmark.png', 'image/png'], '/mark.png': ['mark.png', 'image/png'] };
 // The languages (the TV's I18n engine and the editor's own dictionaries, shared with the phone app).
 STATIC['/i18n.js'] = ['i18n.js', 'application/javascript; charset=utf-8'];
@@ -74,7 +74,7 @@ STATIC['/i18n.js'] = ['i18n.js', 'application/javascript; charset=utf-8'];
 // langs:end
 var MAX_BODY = 25 * 1024 * 1024;
 
-function create(log) {
+function create(log, ownPort) {
   log = log || function () {};
   var st = {
     server: null, port: 0, password: '', tokens: {},
@@ -320,7 +320,89 @@ function create(log) {
       return send(res, 200, r ? Object.assign({ done: true }, r) : { done: false });
     }
     if (u === '/api/logout' && req.method === 'POST') { delete st.tokens[tok]; delete st.seen[tok]; return send(res, 200, { ok: true }); }
+    if (u === '/api/scan') return scanRoute(req, res);
+    if (u === '/api/deep' || u === '/api/deep/stop') return deepRoute(req, res, u);
     send(res, 404, { error: 'not found' });
+  }
+
+  /* Compare playlists (discussion #301): the logins the page read from a paste, checked one after another by this
+     helper (plscan.js), with a pause between, so a provider never sees a burst.  One scan at a time; its logins are
+     kept in memory only, and forgotten half an hour after it ends.
+       POST /api/scan { items: [ plread items ] }   -> { id }
+       GET  /api/scan?id=N[&keys=1]                 -> { done, items: [ { state: waiting|checking|done, r } ] }
+     keys (the cleaned channel names, for the overlap) only when asked, once the scan is done: they are long. */
+  var scans = {}, scanSeq = 0, SCAN_MAX = 20, SCAN_GAP = 1500, SCAN_KEEP = 1800000;
+  // The two routes above: a scan started, or where one stands.
+  function scanRoute(req, res) {
+    if (req.method === 'GET') {
+      var id = +((/[?&]id=(\d+)/.exec(req.url) || [])[1] || 0), job = scans[id], keys = /[?&]keys=1/.test(req.url);
+      if (!job) return send(res, 404, { error: 'That check is over.  Scan again.' });
+      return send(res, 200, { done: job.done, items: job.items.map(function (x) {
+        var r = x.r && !keys ? Object.assign({}, x.r, { keys: undefined, nkeys: x.r.keys.length }) : x.r;
+        return { state: x.state, r: r };
+      }) });
+    }
+    if (req.method !== 'POST') return send(res, 405, { error: 'POST' });
+    readJSON(req, function (err, j) {
+      var list = j && Array.isArray(j.items) ? j.items.slice(0, SCAN_MAX) : null;
+      if (err || !list || !list.length) return send(res, 400, { error: 'bad request' });
+      for (var k in scans) if (!scans[k].done) return send(res, 409, { error: 'A check is already running.  Wait for it to finish.' });
+      var id = ++scanSeq, job = scans[id] = { done: false, items: list.map(function (it) { return { it: it, state: 'waiting', r: null }; }) };
+      log({ lv: 'info', event: 'compare playlists: checking', n: list.length });
+      var i = 0;
+      (function next() {
+        if (i >= job.items.length) {
+          job.done = true;
+          job.items.forEach(function (x) { delete x.it; });                 // the logins aren't kept past the check
+          setTimeout(function () { delete scans[id]; }, SCAN_KEEP);
+          return log({ lv: 'info', event: 'compare playlists: done', n: job.items.length });
+        }
+        var x = job.items[i++]; x.state = 'checking';
+        require('./plscan').scan(x.it, ownPort ? ownPort() : 0, function (e, r) {
+          x.state = 'done'; x.r = r;
+          setTimeout(next, SCAN_GAP);
+        });
+      })();
+      send(res, 200, { id: id });
+    });
+  }
+
+  var deeps = {}, deepSeq = 0, DEEP_KEEP = 6 * 3600000;
+  /* Every channel of one list started, one at a time (pldeep.js): the optional check, behind the page's warning.
+     One at a time, and not while a whole-list check runs.  The login is kept in memory until it ends; the result
+     (the dead channels' ids and names) for six hours after.
+       POST /api/deep { item }      -> { id }
+       GET  /api/deep?id=N          -> { phase: list|first|wait|second|done, total, done, ok, fail, again, back,
+                                         dead (when done), waiting, error, ends }
+       POST /api/deep/stop { id }   -> { ok } */
+  function deepRoute(req, res, u) {
+    if (req.method === 'GET') {
+      var job = deeps[+((/[?&]id=(\d+)/.exec(req.url) || [])[1] || 0)];
+      if (!job) return send(res, 404, { error: 'That check is over.' });
+      var out = {}; Object.keys(job).forEach(function (k) { if (k !== 'it' && k !== 'stop') out[k] = job[k]; });
+      if (job.phase !== 'done') delete out.dead;
+      return send(res, 200, out);
+    }
+    if (req.method !== 'POST') return send(res, 405, { error: 'POST' });
+    readJSON(req, function (err, j) {
+      if (err || !j) return send(res, 400, { error: 'bad request' });
+      if (u === '/api/deep/stop') { var s = deeps[+j.id]; if (s) s.stop = true; return send(res, 200, { ok: !!s }); }
+      var it = j.item;
+      if (!it || (it.kind !== 'xtream' && it.kind !== 'm3u')) return send(res, 400, { error: 'Only Xtream and M3U lists can be checked channel by channel.' });
+      var k;
+      for (k in scans) if (!scans[k].done) return send(res, 409, { error: 'A check is already running.  Wait for it to finish.' });
+      for (k in deeps) if (deeps[k].phase !== 'done') return send(res, 409, { error: 'A channel-by-channel check is already running.  Stop it first.' });
+      var id = ++deepSeq, job = deeps[id] = { phase: 'list' };
+      log({ lv: 'info', event: 'compare playlists: every channel', kind: it.kind });
+      require('./pldeep').run(it, ownPort ? ownPort() : 0, job);
+      // Forgotten some hours after it ends (looked at once a minute).
+      var t = setInterval(function () {
+        if (job.phase !== 'done') return;
+        if (!job.endedAt) { job.endedAt = Date.now(); log({ lv: 'info', event: 'compare playlists: every channel done', total: job.total, dead: (job.dead || []).length }); }
+        if (Date.now() - job.endedAt > DEEP_KEEP) { clearInterval(t); delete deeps[id]; }
+      }, 60000);
+      send(res, 200, { id: id });
+    });
   }
 
   /* Passwords are read off a TV across the room.  Characters that look alike count as the same, so

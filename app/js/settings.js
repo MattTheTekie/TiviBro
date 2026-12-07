@@ -1327,6 +1327,10 @@ var Settings = (function () {
     // From the phone app: its own Add a playlist form (AddPlaylistDialog), with the playlist type to pick.
     var addPl = phoneDoes('add-playlist', action('Add playlist…', 'Each playlist keeps its own groups, favorites, hidden items, guide and name rules.  Adding one from the phone app is easier: share your provider\'s link to it.', function () { App.setup('new'); }));
     out.push(addPl);
+    /* Compare playlists (discussion #301) lives in the web editor: the TV shows its code, the phone app opens it there.
+       Several logins pasted at once, each checked, compared, and the ones you want added on or off. */
+    var cmp = phoneDoes('editor', action('Compare playlists…', 'Paste several of your logins, however they came.  The TV checks each one, you compare them side by side, and add the ones you want, with clean-up rules.  In the web editor or the phone app.', function () { WebEdit.showJoin('compare'); }, function () { return '›'; }));
+    cmp.epage = 'compare'; out.push(cmp);
     // An Android box: an M3U file from its storage or a USB stick, with the box's own file picker (boxapp.js).
     if (onBox() && Platform.pickFile) out.push(action('Add a playlist file from the box…', 'An M3U file on the box\'s storage or a USB stick.  The box\'s file picker opens to choose it.', function () { BoxApp.pickPlaylist(); }));
     // Several playlists: each one's switch here too, without opening its page (discussion #36).
@@ -3208,9 +3212,7 @@ var Settings = (function () {
     out.push(info('Last backup', Store.settings.lastBackup ? when(Store.settings.lastBackup) : 'none yet'));
     out = out.concat(usbBackupRows());
     out.push(head('Restore points on this TV'));
-    out.push(action('Save a restore point now', 'TiviBro also saves one before big changes: Smart clean-up, the set-up tour, changes sent from the web editor.', function () {
-      UI.prompt('Name the restore point', '', function (v) { WebEdit.runData('makeSnap', { name: v }).then(function (r) { U.toast(r.msg); snapsAt = 0; loadSnaps(); }, function (e) { U.toast(e.message, 5000); }); }, 'For example: Before hiding sports');
-    }));
+    out.push(action('Save a restore point now', 'TiviBro also saves one before big changes: Smart clean-up, the set-up tour, changes sent from the web editor.', saveSnapNow));
     if (snapsCache === null) out.push(info('Loading…', ''));
     else if (!snapsCache.length) out.push(info('No restore points yet', ''));
     else snapsCache.slice(0, 40).forEach(function (x) {
@@ -3225,6 +3227,19 @@ var Settings = (function () {
       }, function () { return '›'; }));
     });
     return out;
+  }
+
+  /* Save a restore point now: OK on the first row saves it under a name made up here (the date and time, and how many
+     channels), so nothing needs typing with the remote (discussion #36); Type a name… opens the keyboard. */
+  function saveSnapNow() {
+    var n = typeof Library !== 'undefined' && Library.count ? Library.count() : 0;
+    var auto = when(Date.now()) + (n ? '  ·  ' + I18n.t('{n} channels', { n: n.toLocaleString(U.loc ? U.loc() : undefined) }) : '');
+    function make(v) { WebEdit.runData('makeSnap', { name: v }).then(function (r) { U.toast(r.msg); snapsAt = 0; loadSnaps(); }, function (e) { U.toast(e.message, 5000); }); }
+    UI.menu('Save a restore point now', [
+      { label: 'Save it', sub: I18n.raw(auto), current: true, action: function () { make(auto); } },
+      { label: 'Type a name…', action: function () { UI.prompt('Name the restore point', '', function (v) { make(v || auto); }, 'For example: Before hiding sports'); } },
+      { label: 'Cancel' }
+    ]);
   }
 
   /* ---------- updates, about and diagnostics ---------- */
@@ -3337,6 +3352,49 @@ var Settings = (function () {
   function playbackSection() { return playback(); }
 
   /* ---------- recording and live pause (record.js, recordings.js, service/record.js, timeshift.js) ---------- */
+  /* Format a USB drive (Record.format; service/record.js formatDrive): which drive, which format (each with what it's
+     good and bad at, exFAT recommended), a last warning, then its progress.  The helper has webOS mount it again by
+     itself; when that doesn't take, the end says to unplug it and plug it back in. */
+  var FORMATS = [
+    { id: 'exfat', label: 'exFAT (recommended)', sub: 'Big files, and Windows, Mac and most TVs read it.  Unplugging it while it writes can damage what was being written.' },
+    { id: 'ntfs', label: 'NTFS', sub: 'Big files, and copes best with a power cut.  For big hard drives used with Windows.  A Mac reads it but can\'t write to it.' },
+    { id: 'vfat', label: 'FAT32', sub: 'Nearly everything reads it, old devices too.  Files stop at 4 GB: big films won\'t download, and recordings come in parts.' }
+  ];
+  // The steps above, from Settings > Recording > Format a USB drive.  gb: the page's size words.
+  function formatDrive(R, gb) {
+    var FS = { exfat: 'exFAT', ntfs: 'NTFS', vfat: 'FAT32', fuseblk: 'NTFS', msdos: 'FAT', ext4: 'ext4' };
+    var name = function (d) { return d.name + '  ·  ' + gb(d.sizeMB) + (d.fs ? '  ·  ' + (FS[d.fs] || d.fs) : ''); };
+    R.formatInfo().then(function (j) {
+      if (!j.can) return U.toast(T('Formatting a drive needs a rooted TV (the Homebrew Channel).'), 7000);
+      if (!j.drives.length) return U.toast(T('No USB drive TiviBro can format is plugged in.'), 6000);
+      var pick = function (d) {
+        UI.menu(I18n.raw(T('Format {x} as', { x: name(d) })), FORMATS.map(function (f) { return { label: f.label, sub: f.sub, current: f.id === 'exfat', action: function () { sure(d, f); } }; }));
+      };
+      if (j.drives.length === 1) pick(j.drives[0]);
+      else UI.menu('Which drive?', j.drives.map(function (d) { return { label: I18n.raw(name(d)), action: function () { pick(d); } }; }));
+    }, function (e) { U.toast(e && e.message || 'No answer from the helper', 6000); });
+    function sure(d, f) {
+      UI.menu(I18n.raw(T('Erase everything on {x}?', { x: name(d) })), [
+        { label: 'Cancel', current: true },
+        { label: I18n.raw(T('Erase it and format as {x}', { x: FS[f.id] })), sub: 'Everything on it is gone for good, TiviBro\'s recordings and downloads too.', action: function () { go(d, f); } }
+      ]);
+    }
+    function go(d, f) {
+      U.toast(T('Formatting {x}…', { x: d.name }), 4000);
+      R.format(d.name, f.id).then(function () { watch(0); }, function (e) { U.toast(e && e.message || 'No answer from the helper', 7000); });
+      function watch(n) {
+        R.formatInfo().then(function (j) {
+          var job = j.job || {};
+          if (job.status === 'running' && n < 400) return setTimeout(function () { watch(n + 1); }, 1500);
+          // Mounted again by itself (the TV may ask whether to browse its files), or, if not, a replug by hand.
+          if (job.status === 'done') UI.menu(I18n.raw(T('Formatted as {x}', { x: FS[f.id] })), [{ label: 'OK', sub: I18n.raw(job.mounted ? T('It\'s ready for recordings and downloads.  If the TV asks whether to browse its files, press Back.') : T('Unplug the drive and plug it back in, so the TV uses it again.')), current: true }]);
+          else U.toast(T('Formatting didn\'t finish: {x}', { x: job.error || T('no answer from the helper') }), 8000);
+          R.drives().then(build, function () {});
+        }, function () { if (n < 400) setTimeout(function () { watch(n + 1); }, 3000); });
+      }
+    }
+  }
+  // Settings > Recording and live pause: where it records, the drive and share, padding, live pause and the rest.
   function recordingPage() {
     var s = S(), out = [], R = typeof Record !== 'undefined' ? Record : null, sp = R && R.space;
     var gb = function (mb) { return mb >= 1024 ? (mb / 1024).toFixed(1) + ' GB' : Math.max(0, mb) + ' MB'; };
@@ -3367,6 +3425,13 @@ var Settings = (function () {
       R.parts.map(function (d) { return d.name + (d.freeMB >= 0 ? '  ·  ' + T('{x} free', { x: gb(d.freeMB) }) : ''); }),
       function () { return R.pick && R.parts.some(function (d) { return d.name === R.pick; }) ? R.pick : R.parts[0].name; },
       function (v) { R.setDrive(v).then(build, function (e) { U.toast(e && e.message || 'No answer from the helper', 6000); }); }));
+    // Formatting a drive for recordings and downloads (a rooted TV; on a box, Android's own Settings > Storage does it).
+    if (R && R.formatInfo && !onBox()) out.push(action('Format a USB drive…', 'Erases a drive and makes it ready for recordings and downloads, in the format you pick (exFAT is recommended).  Needs a rooted TV.', function () { formatDrive(R, gb); }, function () { return '›'; }));
+    /* On a box, Android formats drives itself (Settings > Storage, or the Fire TV's Settings) and mounts them again
+       on its own, so TiviBro opens that page and says what to pick there. */
+    if (R && onBox() && Platform.storage) out.push(action('Format a USB drive…', 'Android formats drives itself: this opens the box\'s storage settings.  Pick the drive there, then Format or Erase (as portable storage, for recordings and downloads you can take to another device).', function () {
+      if (!Platform.storage()) U.toast(T('This box didn\'t open its settings.  Open Settings > Storage on the box yourself.'), 6000);
+    }, function () { return '›'; }));
     if (R && R.share && sp) out.push(choice('Record to', onBox() ? T('With both the box\'s drive and a network share, where new recordings go.') : T('With both a USB drive and a network share, where new recordings go.'), ['', 'share'], [onBox() ? T('The box') : T('USB drive'), T('Network share')],
       function () { return s.recTo === 'share' ? 'share' : ''; }, function (v) { s.recTo = v; save(); }));
     if (R) out.push(action('Open Recordings', 'Watch, stop, cancel or delete recordings.', function () { Views.switchTab('recordings'); }, function () { var n = R.recs.length; return n ? n + ' ›' : '›'; }));

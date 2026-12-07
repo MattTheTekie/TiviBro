@@ -820,6 +820,25 @@ var Vod = (function () {
     ['movie', 'series'].forEach(function (k) { if (data[k]) n += data[k].items.length; else Object.keys(sizes).forEach(function (x) { if (x.indexOf(k + ':') === 0) n += sizes[x]; }); });
     return n;
   }
+  /* A live channel starting on a TV in memory-safe mode, with Movies and Shows not open (issues #309, #310: a 1 GB TV
+     closed on a 4K channel, and a minute after Shows loaded, with 26,000 movies and 7,000 shows held in the page): a
+     big list the helper keeps is let go here, and read from the helper again when Movies or Shows opens.  Search
+     asks the helper meanwhile (lean).  Returns how many titles were let go. */
+  var LET_GO_OVER = 5000;
+  function letGoOver() { return +Store.settings.letGoOver || LET_GO_OVER; }   // the setting: tests only
+  function letGo() {
+    if (!(window.Player && Player.memSafe) || (typeof Views !== 'undefined' && Views.tab && Views.tab !== 'live')) return 0;
+    var n = 0;
+    ['movie', 'series'].forEach(function (k) {
+      var d = data[k];
+      if (!d || d.browse || !d.items || d.items.length < letGoOver() || !helped(d.p)) return;
+      n += d.items.length;
+      sizes[k + ':' + ((d.p && d.p.id) || '')] = +d.total || d.items.length;   // still counted (Memwatch, Search)
+      data[k] = null; raw[k] = null; sets[k] = {}; asking[k] = null;
+    });
+    if (n) { gen++; info.clear(); Log.info('vod', 'Let go of ' + n + ' movies and shows to keep memory for the channel (read from the helper again when opened)'); }
+    return n;
+  }
   function lean() {
     if (!(window.Player && Player.memSafe) || !(Net.info && Net.info.vod >= 3)) return false;
     var ks = offered().filter(function (k) { return !data[k]; });
@@ -1761,8 +1780,65 @@ var Vod = (function () {
          look); on a show, the show's place.  And not watched, also for one part-way through: it starts from the
          beginning next time, as Plex has. */
       r && { label: 'Remove from Continue watching', action: function () { delete E().resume[id]; Store.saveEdits(); relist(); homeChanged(); U.toast(T('Removed from Continue watching')); } },
-      playable && (w || r) && { label: 'Mark unwatched', sub: r && !w ? 'Starts from the beginning next time' : '', action: function () { mark(id, false); relist(); homeChanged(); } }
+      playable && (w || r) && { label: 'Mark unwatched', sub: r && !w ? 'Starts from the beginning next time' : '', action: function () { mark(id, false); relist(); homeChanged(); } },
+      // To the USB drive (discussion #94), through the helper; an episode can take the rest of its season along.
+      playable && canDownload() && { label: dlShare() ? T('Download to the network share') : dlBox() ? T('Download to this box') : T('Download to the USB drive'),
+        sub: dlShare() || dlBox() ? T('Into {x}.  Uses one of your connections while it downloads.', { x: dlPlace() }) : T('Uses one of your connections while it downloads'), action: function () { download([it]); } },
+      it.ep && canDownload() && restOfSeason(it).length > 1 && { label: 'Download the rest of this season', sub: T('{n} episodes, one at a time', { n: restOfSeason(it).length }), action: function () { download(restOfSeason(it)); } }
     ]);
+  }
+
+  /* ---------- downloads to the USB drive (discussion #94; Record.download, service/record.js) ---------- */
+  // The helper does the downloading (a portal's movie too: its link is made as the download starts).
+  function canDownload() { return typeof Record !== 'undefined' && !!Record.download && !!Record.base(); }
+  // On an Android box downloads go to its own storage (or the drive picked in Settings > Recording), not a USB drive.
+  function dlBox() { return typeof Platform !== 'undefined' && !!Platform.box; }
+  /* To the network share (Settings > Recording > Network share): when Record to says so, or there's no drive (a TV
+     that isn't rooted).  The helper decides the same way (service/record.js beginDl). */
+  function dlShare() { return !!Record.share && (Store.settings.recTo === 'share' || !Record.space); }
+  // Where a box's or the share's download goes, as the box names it ("Internal shared storage · Movies") or the share.
+  function dlPlace() {
+    var sh = Record.share, sp = Record.space;
+    if (dlShare()) return sh.name || sh.host || T('the network share');
+    return sp && sp.name || T('the box\'s storage');
+  }
+  // This episode and the ones after it in its season, as the list has them.
+  function restOfSeason(it) {
+    var l = (episodes || []).filter(function (e) { return e.season === it.season; }), at = l.indexOf(it);
+    return at < 0 ? [it] : l.slice(at);
+  }
+  // What's known about a movie, for its file's details before TMDB is asked (the helper's .nfo, the MP4's tags).
+  function dlMeta(it) {
+    var m = !it.ep ? info.get(key(it)) : null;
+    if (!m || !m.plot) return null;
+    return { title: cleanTitle(it), year: it.year || m.year || '', plot: m.plot, genre: m.genre || '' };
+  }
+  function cleanTitle(it) {
+    var n = String(it.name || '').replace(/^\s*[A-Z0-9]{2,4}(?:-[A-Z]{2,3})?\s*[-|:]\s+/, '');
+    var c = typeof Movies !== 'undefined' && Movies.clean ? Movies.clean(n) : { t: n };
+    return c.t || n;
+  }
+  function pad2(n) { n = +n || 0; return (n < 10 ? '0' : '') + n; }
+  /* Each one asked for in turn (its link, then the helper), so a season goes in as several downloads, one list.
+     The helper downloads them as they come. */
+  function download(list) {
+    var sh = series, n = 0, fails = [];
+    U.toast(list.length > 1 ? T('Adding {n} episodes to Downloads…', { n: list.length }) : 'Adding it to Downloads…');
+    list.reduce(function (pr, it) {
+      return pr.then(function () {
+        var link = it.ep ? Promise.resolve(it.url || Source.episodeUrl(it.id, it.ext, plOf(it))) : Source.movieLink(it.id, it.ext, plOf(it));
+        return link.then(function (url) {
+          return Record.download({ url: url, pl: plOf(it), kind: it.ep ? 'episode' : 'movie', ext: it.ext || '',
+            title: it.ep ? (sh && sh.name ? cleanTitle(sh) : 'Show') : cleanTitle(it), year: it.ep ? (sh && sh.year) || '' : it.year || '',
+            ep: it.ep ? 'S' + pad2(it.season) + 'E' + pad2(it.num) : '', meta: dlMeta(it), desc: it.ep ? String(it.plotEp || '').slice(0, 1000) : '' });
+        }).then(function () { n++; }, function (e) { fails.push((e && e.message) || 'it failed'); });
+      });
+    }, Promise.resolve()).then(function () {
+      if (fails.length && !n) U.toast(T('Not downloaded: {x}', { x: fails[0] }), 6000);
+      else if (dlShare()) U.toast(n > 1 ? T('Downloading {n} to the network share.  They\'re in Recordings.', { n: n }) : T('Downloading to the network share.  It\'s in Recordings.'), 5000);
+      else if (dlBox()) U.toast(n > 1 ? T('Downloading {n} to this box.  They\'re in Recordings.', { n: n }) : T('Downloading to this box.  It\'s in Recordings.'), 5000);
+      else U.toast(n > 1 ? T('Downloading {n} to the USB drive.  They\'re in Recordings.', { n: n }) : T('Downloading to the USB drive.  It\'s in Recordings.'), 5000);
+    });
   }
 
   /* Trailers (discussion #60): the provider's YouTube trailer, opened in the TV's YouTube app; TiviBro comes back
@@ -2090,5 +2166,5 @@ var Vod = (function () {
     if (kind === k && catsVL && data[k]) reshow();
   }
   function recats() { if (!catsVL || !data[kind]) return; var c = catsVL.current(), cl = catList(); catsVL.setItems(cl, Math.max(0, cl.findIndex(function (x) { return c && x.id === c.id; }))); }
-  return { withKind: withKind, arrange: arrange, movieTmdb: movieTmdb, recats: recats, catsFor: catsFor, loadCats: loadCats, setCatHidden: setCatHidden, reloadNow: reloadNow, homeApi: function () { return homeApi; }, _test: { readOn: readOn, readChip: readChip, mayGrow: mayGrow, countText: countText, moreCat: moreCat, seriesArt: seriesArt, seriesRow: seriesRow, detailsOf: detailsOf, bySub: bySub, shortName: shortName, saveBrowse: saveBrowse, saveNow: saveNow, keptBrowse: keptBrowse, loadKept: loadKept, browseCat: browseCat, trimKept: trimKept, catKey: catKey, touch: touch, loadOne: loadOne, newest: newest, addItems: addItems, placeOf: placeOf, catLang: catLang, byLang: byLang, inFolders: inFolders, forFolders: forFolders, nameSays: nameSays, curCat: function () { var c = catsVL && catsVL.current(); return c ? String(c.id) : ''; }, homeApi: function () { return homeApi; }, catList: catList, itemsFor: itemsFor, catName: catName, trailerOf: trailerOf, tag: tag, view: view, done: done, mark: mark, isWatched: isWatched, openAt: openAt, renderItem: renderItem, itemMenu: itemMenu, markShow: markShow, withKind: withKind }, phone: ForPhone, open: open, stopped: stopped, checkpoint: checkpoint, ended: ended, allItems: allItems, openItem: openItem, prepare: prepare, lean: lean, findRemote: findRemote, portalSearch: portalSearch, titleCount: titleCount, countsFor: countsFor, get searchState() { return searchState(); }, offered: offered, reset: function (fresh) { if (fresh) freshAt = Date.now(); else heldBrowse = {}; gen++; data = { movie: null, series: null }; raw = { movie: null, series: null }; sets = { movie: {}, series: {} }; asking = { movie: null, series: null }; info.clear(); episodes = null; series = null; seriesAsk++; spClose(); } };
+  return { withKind: withKind, arrange: arrange, movieTmdb: movieTmdb, recats: recats, catsFor: catsFor, loadCats: loadCats, setCatHidden: setCatHidden, reloadNow: reloadNow, homeApi: function () { return homeApi; }, _test: { readOn: readOn, readChip: readChip, mayGrow: mayGrow, countText: countText, moreCat: moreCat, seriesArt: seriesArt, seriesRow: seriesRow, detailsOf: detailsOf, bySub: bySub, shortName: shortName, saveBrowse: saveBrowse, saveNow: saveNow, keptBrowse: keptBrowse, loadKept: loadKept, browseCat: browseCat, trimKept: trimKept, catKey: catKey, touch: touch, loadOne: loadOne, newest: newest, addItems: addItems, placeOf: placeOf, catLang: catLang, byLang: byLang, inFolders: inFolders, forFolders: forFolders, nameSays: nameSays, curCat: function () { var c = catsVL && catsVL.current(); return c ? String(c.id) : ''; }, homeApi: function () { return homeApi; }, catList: catList, itemsFor: itemsFor, catName: catName, trailerOf: trailerOf, tag: tag, view: view, done: done, mark: mark, isWatched: isWatched, openAt: openAt, renderItem: renderItem, itemMenu: itemMenu, markShow: markShow, withKind: withKind }, phone: ForPhone, open: open, stopped: stopped, checkpoint: checkpoint, ended: ended, allItems: allItems, openItem: openItem, prepare: prepare, lean: lean, letGo: letGo, findRemote: findRemote, portalSearch: portalSearch, titleCount: titleCount, countsFor: countsFor, get searchState() { return searchState(); }, offered: offered, reset: function (fresh) { if (fresh) freshAt = Date.now(); else heldBrowse = {}; gen++; data = { movie: null, series: null }; raw = { movie: null, series: null }; sets = { movie: {}, series: {} }; asking = { movie: null, series: null }; info.clear(); episodes = null; series = null; seriesAsk++; spClose(); } };
 })();
