@@ -90,6 +90,7 @@ var Store = (function () {
     remindTimeout: 10,          // seconds the reminder question (and the TV's alert) stays up
     qpHidden: {},               // quick menu buttons switched off
     remoteKind: '',             // '' detect, 'magic' or 'standard': which remote Settings > Remote and buttons recommends buttons for
+    remoteProfile: '',          // the remote profile picked (keymap.js profiles): '' or 'standard', 'magic', 'box', 'classic', 'kids'
     qpOrder: [],                // quick menu buttons in your order (ids); empty for the usual one
     newDays: 7,                 // days a channel stays in Recently added (0 = no such group)
     audioLang: '',              // preferred audio language ('' = the stream's own choice), see U.lang
@@ -528,6 +529,7 @@ var Store = (function () {
       });
     }).catch(function () { return 0; });
   }
+  // Keeps a record in the browser's IndexedDB (null deletes it), trying once more when the database was closed.
   function idbSet(k, v, again) {
     return db().then(function (d) {
       return new Promise(function (res) {
@@ -575,6 +577,8 @@ var Store = (function () {
       return r.json();
     }).catch(function (e) { if (window.Log) Log.warn('store', 'The helper could not give ' + k + ' (' + (e && e.message || e) + ')'); return idbGet(k); });
   }
+  /* Keeps a big record (a channel list, a guide, a category's titles) on the TV's storage through the helper, or in
+     the browser's IndexedDB when the helper isn't there.  null deletes it. */
   function bigSet(k, v) {
     if (v === null) { if (kvOn()) kv('/kv/del?k=' + encodeURIComponent(k), '').catch(function () {}); return idbSet(k, null); }
     var live = v && v._live;

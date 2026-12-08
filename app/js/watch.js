@@ -102,6 +102,8 @@ var Watch = (function () {
     espnAt = Date.now();
     Sports.readAhead(Sports.followedLeagues(), Math.min(3, Math.ceil(ahead() / 86400e3))).then(function () { scan(true); }, function () {});
   }
+  /* Looks through the guide for your watchlist words and teams, and sets reminders for what it finds.  quiet: no
+     messages.  Returns what it found. */
   function scan(quiet) {
     tidy();
     recheck(Date.now());
@@ -163,6 +165,8 @@ var Watch = (function () {
     // Reminders it set for programmes still to come go with it.
     Store.edits.reminders = Store.edits.reminders.filter(function (r) { return r.w !== q; });
     Store.saveEdits();
+    // The TV's alerts and the phone's notifications follow at once (the helper's list; the phone asks it).
+    if (typeof Remind !== 'undefined' && Remind.sync) Remind.sync(true);
   }
 
   /* Team reminders that aren't games: an earlier TiviBro (alpha 45 to 48) set reminders for team
@@ -187,6 +191,8 @@ var Watch = (function () {
     var lg = /^team:([a-z]+):/.exec(r.w);
     return !Teams.isGame(r.t, c ? c.n + (g ? ' | ' + g.name : '') : '', lg ? lg[1] : '');
   }
+  /* Tidies the watchlist's reminders: drops ones that no longer fit (a team's game that isn't one), and keeps one
+     reminder per game.  Returns how many it dropped. */
   function tidy() {
     if (typeof Teams === 'undefined' || !Teams.isGame) return 0;
     var rem = Store.edits.reminders, keep = rem.filter(function (r) { return !doubtful(r); });

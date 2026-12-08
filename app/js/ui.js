@@ -34,6 +34,8 @@ var UI = (function () {
     if (t) { e.preventDefault(); e.stopPropagation(); dispatch(t.getAttribute('data-key'), null); }
   }, true);
 
+  /* Turns a key event into TiviBro's button name (left, ok, back, red and the rest), with the remote's own aliases
+     first. */
   function action(e) {
     var a = Keymap.alias(e.keyCode);
     if (a) return a;
@@ -50,6 +52,8 @@ var UI = (function () {
       case 412: return 'rew'; case 417: return 'ff';
       case 416: return 'rec';                    // ● REC, on LG remotes that have it
       case K.INFO: seen('sawInfo'); return 'info';
+      case 30002: return 'menu';                 // a box remote's Menu ≡ (android/tv TvActivity KEYS)
+      case 30003: return 'star';                 // a box remote's star button (onn, Google TV)
       // Desktop keyboard equivalents, handy when testing in a browser.
       case 71: return 'green'; case 77: return 'red'; case 89: return 'yellow'; case 66: return 'blue'; case 73: return 'info';
     }
@@ -75,6 +79,8 @@ var UI = (function () {
     if (window.requestAnimationFrame) requestAnimationFrame(go); else setTimeout(go, 16);
   }
   var lastKeyTime = 0;
+  /* Sends a remote button to the menu open, else the screen's handler, noting how late the TV handled it (the log's
+     "Buttons waited"). */
   function dispatch(a, e) {
     var h = modalH || handler;
     if (!modalH) nestBack = null;   // a key outside any menu: whatever comes next isn't a nested menu
@@ -89,6 +95,8 @@ var UI = (function () {
       }
     }
     if (typeof Awake !== 'undefined' && Awake.touch) Awake.touch();       // in use: the screensaver waits (issue #58)
+    // Yellow while a message offers Undo (U.toast with undo): it undoes that, whatever Yellow does on the screen.
+    if (a === 'yellow' && !modalH && U.undoNow && U.undoNow()) { inKey = false; return; }
     if (typeof Log !== 'undefined' && Log.stillHere) Log.stillHere();  // a button after the TV asked about exiting: the answer was no
     if (Log.sinking) Log.debug('key', a + (modalH ? '  (dialog)' : '') + '  tab=' + (window.Views ? Views.tab : '?') + (window.Views && Views.zone ? ' zone=' + Views.zone : '') + (window.Views && Views.full ? ' fullscreen' : ''));
     try { h(a, e); }
@@ -127,6 +135,8 @@ var UI = (function () {
     var a = e.keyCode === K.OK ? 'ok' : action(e);
     if (!a) return;
     e.preventDefault();
+    // A box remote's button seen: from now on it counts as on this remote (Keymap.has).
+    if (Keymap.saw) Keymap.saw(a);
     // Still holding the button that started a hold: every repeat belongs to that hold, even once the
     // menu it opened is up (otherwise the repeats count as OK and pick the menu's first item).
     // Some TVs don't flag repeats, so any keydown of the held button counts until it is let go.
@@ -146,6 +156,9 @@ var UI = (function () {
       return;
     }
     if (a === 'ok') { dispatch('ok', e); return; }           // modal open: no hold needed
+    // A colour button held where it has no hold of its own: one press, not one per repeat (each repeat could
+    // land on the next screen and press it there too).
+    if (e.repeat && (a === 'red' || a === 'green' || a === 'yellow' || a === 'blue')) return;
     if (e.repeat && (a === 'up' || a === 'down' || a === 'left' || a === 'right')) {
       pending = a;
       if (!raf) raf = requestAnimationFrame(flush);
@@ -248,6 +261,7 @@ var UI = (function () {
     folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
     grid: '<rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><rect x="13" y="13" width="7" height="7" rx="1.5"/>'
   };
+  // Draws the rows of the open menu that are in view, with headings, icons, values and the focused one.
   function fillMenu() {
     mBody.innerHTML = '';
     var icons = mItems.some(function (x) { return x.icon; });
@@ -299,6 +313,8 @@ var UI = (function () {
      goes back to it with Back, on the same tab and row, instead of closing everything.  Kept for a few seconds after
      OK, so a list read from a server first (Plex's subtitle search) still finds its way back. */
   var nestBack = null;
+  /* A menu over the screen: rows with icons, sub-lines, values that change with ◀ ▶, tabs, and Back to where it came
+     from.  The menu's rows are translated here. */
   function menu(title, items, onBack, opts) {
     if (!onBack && nestBack && Date.now() - nestBack.at < 8000) onBack = nestBack.fn;
     nestBack = null;
@@ -459,6 +475,7 @@ var UI = (function () {
      buttons: [{ label, action }]; the first is focused.  Back closes it and calls onBack.
      opts.look: a class for the overlay while it's open, for a panel drawn its own way (upnext.js). */
   var mBox = modal.querySelector('.modal-box');
+  // A panel over the screen: a title, a body of any content, and buttons, with Back to where it came from.
   function panel(title, body, buttons, onBack, opts) {
     heading(title, opts && opts.sub);
     if (opts && opts.look) { mLook = opts.look; modal.classList.add(mLook); }
@@ -517,6 +534,8 @@ var UI = (function () {
 
   var lastHints = [], lastSig = '', lastFirst = null;
   var COLORS = { red: 1, green: 1, yellow: 1, blue: 1 };
+  /* Shows the button hints along the bottom (colour buttons left out on a remote without them), only rebuilding when
+     they changed. */
   function hints(list) {
     // A remote without colour buttons (most Android TV boxes): their hints left out (Keymap.colors).
     var noColors = typeof Keymap !== 'undefined' && Keymap.colors && !Keymap.colors();
@@ -531,15 +550,23 @@ var UI = (function () {
       var s = U.el('span');
       var key = x[2] || x[0];
       if (key) { s.setAttribute('data-key', key); s.className = 'clickable'; }
-      if (x[0]) { var b = U.el('b', 'k-' + x[0]); s.appendChild(b); }
       // A whole hint in the language, else its parts ("Back  Guide": the button, then what it does).
       var tx = T(x[1]);
       if (tx === x[1] && String(x[1]).indexOf('  ') > 0) tx = String(x[1]).split('  ').map(T).join('  ');
-      s.appendChild(document.createTextNode(tx));
+      hintBody(s, COLORS[x[0]] ? x[0] : '', tx);
       h.appendChild(s);
     });
     lastFirst = h.firstChild;
     fitSoon();
+  }
+  /* One hint's look, the same in the bottom bar and the player's panel: a colour button as its dot, else the
+     button's name before two spaces as a key cap ("OK  Watch": [OK] Watch).  [tx] is already in the language. */
+  function hintBody(s, color, tx) {
+    tx = String(tx == null ? '' : tx);
+    if (color) { s.appendChild(U.el('b', 'k-' + color)); s.appendChild(document.createTextNode(tx)); return; }
+    var at = tx.indexOf('  ');
+    if (at > 0 && at <= 14) { s.appendChild(U.el('kbd', 'kc', tx.slice(0, at))); s.appendChild(document.createTextNode(' ' + tx.slice(at + 2).replace(/^ +/, ''))); return; }
+    s.appendChild(document.createTextNode(tx));
   }
   /* Measured once the key's work is done, just before the screen is drawn (a frame), not in the middle of it:
      measuring there makes the TV lay out the whole page twice per key. */
@@ -563,14 +590,18 @@ var UI = (function () {
 
   /* Scrolling a line that doesn't fit (discussion #36): el moves left by `over` px, waits, comes back, again.
      Text in Japanese, Chinese or Korean steps a few characters at a time, which reads better than a glide.
-     Returns a stop function. */
+     o.moving(on), when given, is told when the line starts moving and when it is back at its start, so the line
+     can keep its "…" while it rests (the guide's focused title looked cut off mid-word).  Returns a stop function. */
   var CJK = /[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af\uff00-\uffef]/;
+  /* Scrolls a line that doesn't fit: moves it left by over, waits, comes back, again (CJK text steps a few characters
+     at a time).  Returns a stop function. */
   function marquee(el, over, o) {
     o = o || {};
     var t = 0, speed = o.speed || 85, pause = o.pause || 1600, stepped = CJK.test(el.textContent || '');
     var fs = parseFloat(getComputedStyle(el).fontSize) || 24, step = fs * 3;
-    function back() { el.style.transition = 'none'; el.style.transform = ''; t = setTimeout(go, pause); }
+    function back() { el.style.transition = 'none'; el.style.transform = ''; if (o.moving) o.moving(false); t = setTimeout(go, pause); }
     function go() {
+      if (o.moving) { o.moving(true); void el.offsetWidth; }       // laid out as it moves before the transition starts
       if (!stepped) {
         var secs = Math.max(2, over / speed);
         el.style.transition = 'transform ' + secs + 's linear'; el.style.transform = 'translateX(-' + over + 'px)';
@@ -585,7 +616,7 @@ var UI = (function () {
       })();
     }
     t = setTimeout(go, o.delay || 0);
-    return function () { clearTimeout(t); el.style.transition = 'none'; el.style.transform = ''; };
+    return function () { clearTimeout(t); el.style.transition = 'none'; el.style.transform = ''; if (o.moving) o.moving(false); };
   }
 
   return {
@@ -615,6 +646,6 @@ var UI = (function () {
     icon: function (n) { return MICONS[n] ? '<svg viewBox="0 0 24 24">' + MICONS[n] + '</svg>' : ''; },
     rehint: function () { hints(lastHints); },   // again in a new language
     menu: menu, prompt: prompt, confirm: confirm, pin: pin, clock: clock, panel: panel, set onClose(f) { onClose = f; },
-    captureNext: function (fn) { capture = fn; }, close: close, hints: hints
+    captureNext: function (fn) { capture = fn; }, close: close, hints: hints, hintBody: hintBody
   };
 })();

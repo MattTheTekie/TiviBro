@@ -220,8 +220,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
                 mac = info.optString("mac", "").ifBlank { tv.mac }, version = info.optString("version", tv.version),
                 macs = Tv.macList(info.optJSONArray("macs")).ifEmpty { tv.macs },
                 bt = bt, bleRegistered = was.bleRegistered && bt == was.bt,
+                // A TiviBro too old to say keeps what was known.
+                box = if (info.has("device")) info.optString("device") == "box" else was.box,
             )
-            if (t != tv || t.mac != tv.mac || t.macs != tv.macs || t.model != tv.model || t.version != tv.version || t.bt != tv.bt || t.bleRegistered != tv.bleRegistered) saveTv(t)
+            if (t != tv || t.box != tv.box || t.mac != tv.mac || t.macs != tv.macs || t.model != tv.model || t.version != tv.version || t.bt != tv.bt || t.bleRegistered != tv.bleRegistered) saveTv(t)
             if (bt != was.bt) bleChecked.remove(tv.id)
             // Bluetooth advertising not switched off on the TV: make sure this phone may wake it over Bluetooth.
             if (t.bt.isNotBlank() && !(info.has("woble") && !info.optBoolean("woble", true))) bleRegister(t)
@@ -834,6 +836,10 @@ class AppModel(app: Application) : AndroidViewModel(app) {
         ask(id, "playlist", a, seal = true, timeoutMs = 140_000, tries = 1).optString("msg", tr("Added"))
 
     /* ---------- reminders and restore points on the TV ---------- */
+
+    /** The TV's reminders asked again a moment from now, for the phone's notifications (after the editor closes: a
+        watchlist change there adds or drops reminders on the TV).  Quietly: a TV that doesn't answer is tried later. */
+    fun remindersSoon(id: String) = viewModelScope.launch { delay(2500); runCatching { reminders(id) } }
 
     /** The reminders still to come ([op] list), or cancel one ([op] cancel, with [k] and [start]) or all ([op] clear).
         Returns what the TV said and the list after. */

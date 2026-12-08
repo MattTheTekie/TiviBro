@@ -9,8 +9,11 @@ var Keymap = (function () {
   var BUTTONS = [
     ['ok', 'OK'], ['up', 'Up'], ['down', 'Down'], ['left', 'Left'], ['right', 'Right'],
     ['chup', 'Channel +'], ['chdown', 'Channel −'], ['red', 'Red'], ['green', 'Green'], ['yellow', 'Yellow'], ['blue', 'Blue'],
-    ['playpause', 'Play / Pause'], ['stop', 'Stop'], ['rew', 'Rewind'], ['ff', 'Fast forward'], ['rec', 'Record (●)'], ['info', 'Info'], ['back', 'Back']
+    ['playpause', 'Play / Pause'], ['stop', 'Stop'], ['rew', 'Rewind'], ['ff', 'Fast forward'], ['rec', 'Record (●)'], ['info', 'Info'], ['back', 'Back'],
+    // Box remotes only (android/tv TvActivity KEYS): Menu ≡ on Fire TV, SHIELD and many Android TV remotes; the star on onn and Google TV ones.
+    ['menu', 'Menu (≡)'], ['star', 'Star (☆)']
   ];
+  var BOX_ONLY = { menu: 1, star: 1 };
   // Short presses that must stay put so you can always get around: Back in lists, arrows in lists.
   var FIXED = { list: { up: 1, down: 1, left: 1, right: 1, ok: 1, back: 1, chup: 1, chdown: 1 }, player: { back: 1 },
     guide: { up: 1, down: 1, left: 1, right: 1, ok: 1, back: 1, chup: 1, chdown: 1, rew: 1, ff: 1 } };
@@ -51,6 +54,22 @@ var Keymap = (function () {
     // What the guide always did with these buttons, now changeable.
     guide: { 'long:ok': 'menu', red: 'menu', info: 'details', green: 'live', blue: 'settings', yellow: 'groups', playpause: 'full', stop: 'stopwin', rec: 'record' }
   };
+  /* On an Android box, out of the box as well: most box remotes have no colour buttons or Info, so options, details,
+     the guide and favorites also go on what they do have.  Hold OK (above), Menu ≡ where there is one, the star
+     button, and Hold Back (Back itself still goes back, as it's let go).  Only buttons nobody has set. */
+  var BOX = {
+    player: { menu: 'menu', 'long:menu': 'streaminfo', star: 'fav', 'long:back': 'guide' },
+    guide: { menu: 'menu', 'long:menu': 'details', star: 'fav', 'long:back': 'live' },
+    list: { menu: 'menu', 'long:menu': 'guide', star: 'fav', 'long:back': 'guide' }
+  };
+  function onBox() { return typeof Platform !== 'undefined' && !!Platform.android; }
+  // This device's buttons out of the box: LG's, plus the box ones on an Android box.
+  function defaults(context) {
+    var d = {}, a = DEFAULTS[context] || {}, b = onBox() ? BOX[context] || {} : {};
+    Object.keys(a).forEach(function (k) { d[k] = a[k]; });
+    Object.keys(b).forEach(function (k) { if (!(k in d)) d[k] = b[k]; });
+    return d;
+  }
 
   var ctx = 'list';
 
@@ -69,8 +88,7 @@ var Keymap = (function () {
   function get(context, btn) {
     var m = map()[context] || {};
     if (Object.prototype.hasOwnProperty.call(m, btn)) return m[btn];
-    var d = DEFAULTS[context] || {};
-    return d[btn] || null;
+    return defaults(context)[btn] || null;
   }
   function set(context, btn, action) {
     var m = map();
@@ -83,6 +101,8 @@ var Keymap = (function () {
     var m = map();
     if (context) m[context] = JSON.parse(JSON.stringify(DEFAULTS[context])); else m = JSON.parse(JSON.stringify(DEFAULTS));
     Store.settings.keymap = m;
+    // Every button as it came is the device's own profile again.
+    if (!context) Store.settings.remoteProfile = '';
     Store.saveSettings();
   }
 
@@ -91,7 +111,89 @@ var Keymap = (function () {
     Object.keys(a).forEach(function (code) { out.push([a[code], 'Button ' + code]); });
     return out;
   }
-  function allButtons() { return BUTTONS.concat(learned()); }
+  function allButtons() { return BUTTONS.filter(function (b) { return !BOX_ONLY[b[0]] || onBox(); }).concat(learned()); }
+  /* The buttons the remote in use has, for Settings > Remote and buttons: on a box, what Android says the connected
+     remotes have (has); elsewhere every one.  OK, the arrows and Back are always there. */
+  var ALWAYS = { ok: 1, up: 1, down: 1, left: 1, right: 1, back: 1 };
+  function buttonsHere() { return allButtons().filter(function (b) { return ALWAYS[b[0]] || has(b[0]) !== false; }); }
+
+  /* ---------- the remotes connected to a box (android/tv Remotes.kt) ----------
+     Android knows, from each remote's key layout, which buttons it has before any is pressed.  Read once and again
+     when a remote connects or goes (tivibro-remotes); null off a box or with an app older than this page.
+     A typing keyboard is left out (it has keys for everything), unless it's all there is. */
+  var remotesNow;
+  function remotes() {
+    if (remotesNow !== undefined) return remotesNow;
+    remotesNow = null;
+    var r = onBox() && Platform.remotes ? Platform.remotes() : null;
+    if (r && r.remotes && r.remotes.length) {
+      var hand = r.remotes.filter(function (x) { return !x.keyboard; });
+      remotesNow = hand.length ? hand : r.remotes;
+    } else if (r) {
+      /* None that Android lists (a Fire TV's own remote can stay hidden from apps, or it's asleep): the remote the
+         box comes with, by its maker. */
+      var kn = KNOWN.filter(function (k) { return k.maker && k.maker.test(String(r.maker || '')); })[0];
+      if (kn) remotesNow = [{ name: kn.name, known: kn, keys: {} }];
+    }
+    return remotesNow;
+  }
+  if (typeof window !== 'undefined') window.addEventListener('tivibro-remotes', function () { remotesNow = undefined; });
+  var NUMS = /^num\d$/;
+  /* Remotes whose buttons are known (their makers' guides, December 2026), by the name or USB ids Android gives.
+     Many remotes use Android's generic key layout, which claims Menu, channel and play buttons whether the remote
+     has them or not, so for these the list below decides.  The colour buttons: none of them has any. */
+  var KNOWN = [
+    // Fire TV's Alexa Voice Remotes: Back, Home, Menu ≡, then Rewind, Play/Pause, Fast forward.
+    { name: 'Fire TV remote', re: /^(WOBLE|WOW)_INPUT_DEVICE$|amazon|fire ?tv/i, vendor: 0x1949, maker: /amazon/i, keys: { menu: 1, playpause: 1, rew: 1, ff: 1 } },
+    // NVIDIA's SHIELD Remote (2019): Menu ≡ (customisable), Play/Pause, Rewind, Fast forward.
+    { name: 'SHIELD remote', re: /shield remote/i, vendor: 0x0955, maker: /nvidia/i, keys: { menu: 1, playpause: 1, rew: 1, ff: 1 } },
+    /* onn. 4K and 4K Pro (Google TV): CH + and −; no play buttons.  Its star (MACRO_1) and Live TV (GUIDE) buttons
+       are Google TV's own (global keys sent to its home screen, seen on Bob's onn 4K Pro): they leave the app before
+       any app hears them, so they aren't offered. */
+    { name: 'onn remote', re: /onn/i, vendor: 0x0957, product: 0x0031, maker: /^onn/i, keys: { chup: 1, chdown: 1 } },
+    // Chromecast with Google TV and Google TV Streamer: Back, Home, the Assistant and app buttons only.
+    { name: 'Google TV remote', re: /chromecast|google tv remote|^G20/i, maker: /^google$/i, keys: {} }
+  ];
+  function knownOf(x) {
+    for (var i = 0; i < KNOWN.length; i++) {
+      var k = KNOWN[i];
+      if (x.known === k) return k;
+      if ((k.re && k.re.test(String(x.name || '').trim())) || (k.vendor && x.vendor === k.vendor && (!k.product || x.product === k.product))) return k;
+    }
+    return null;
+  }
+  /* Does a remote connected now have this button?  true or false on a box that says; null when it isn't known
+     (webOS, an older box app): then every button counts as there.  A known remote: its list.  Any other: the colour
+     buttons as Android says, and the rest as Android says only once one has been pressed here (sawKeys), since the
+     generic layout claims them all. */
+  var ALWAYS_HAS = { ok: 1, back: 1, up: 1, down: 1, left: 1, right: 1 };
+  var COLOR = { red: 1, green: 1, yellow: 1, blue: 1 };
+  function has(btn) {
+    var r = remotes();
+    if (!r) return null;
+    var k = NUMS.test(btn) ? 'numbers' : btn;
+    if (ALWAYS_HAS[k]) return true;
+    var seenK = (Store.settings.sawKeys || {})[k];
+    return r.some(function (x) {
+      var kn = knownOf(x);
+      if (kn) return !!kn.keys[k];
+      var claimed = !!(x.keys && x.keys[k]);
+      return claimed && (COLOR[k] || !!seenK);
+    });
+  }
+  // A box remote's button pressed here: from then on it counts as there (has).  Kept on this device only.
+  function saw(btn) {
+    if (!onBox() || !Store.settings) return;
+    var k = NUMS.test(btn) ? 'numbers' : btn, m = Store.settings.sawKeys || (Store.settings.sawKeys = {});
+    if (m[k] || ALWAYS_HAS[k]) return;
+    m[k] = 1; remotesNow = undefined; Store.saveSettings();
+  }
+  // The remote in words for Settings: "SHIELD remote", "onn remote", else the name Android gives the first one.
+  function remoteName() {
+    var r = remotes(); if (!r || !r.length) return '';
+    for (var i = 0; i < r.length; i++) { var kn = knownOf(r[i]); if (kn) return kn.name; }
+    return String(r[0].name || '').trim();
+  }
   function learn(code) {
     var a = Store.settings.keyAliases || (Store.settings.keyAliases = {});
     if (!a[code]) a[code] = 'k' + code;
@@ -128,7 +230,7 @@ var Keymap = (function () {
   function missing(btn) { return !!MAGIC_MISSING[String(btn).replace(/^long:/, '')]; }
   function recommended(context, btn) {
     if (magicRemote() && MAGIC[context] && MAGIC[context][btn]) return MAGIC[context][btn];
-    return (DEFAULTS[context] || {})[btn] || 'none';
+    return defaults(context)[btn] || 'none';
   }
   // Puts the Magic Remote's recommended buttons in place (the others are left as they are).  The number set.
   function useMagic() {
@@ -136,12 +238,104 @@ var Keymap = (function () {
     Object.keys(MAGIC).forEach(function (c) { Object.keys(MAGIC[c]).forEach(function (b) { if (get(c, b) !== MAGIC[c][b]) { set(c, b, MAGIC[c][b]); n++; } }); });
     return n;
   }
+  /* ---------- remote profiles (Settings > Remote and buttons, at the top) ----------
+     A profile is a whole set of buttons for one kind of remote or one way of watching: what each one changes from
+     this device's buttons out of the box (defaults).  Picking one replaces every button; Settings asks first when
+     buttons have been changed by hand (changed).  The profile in use is kept on this device (webedit.js REMOTE). */
+  // Remotes with no colour buttons (most box remotes): what the colours do goes on Hold of the star and Play / Pause too.
+  var BOX_PLAIN = {
+    player: { 'long:star': 'last', 'long:playpause': 'audio' },
+    guide: { 'long:star': 'groups' },
+    list: { 'long:star': 'settings' }
+  };
+  /* The way most IPTV players work: OK in fullscreen opens the channel list, Hold OK the options, Left goes back to
+     the last channel and the Menu button opens the options (Hold it for Settings). */
+  var CLASSIC = {
+    player: { ok: 'list', 'long:ok': 'menu', left: 'last', right: 'osd', menu: 'menu', 'long:menu': 'settings' },
+    guide: { menu: 'menu', 'long:menu': 'settings' },
+    list: { menu: 'menu', 'long:menu': 'settings' }
+  };
+  /* Minimal, for children or anyone who just wants to watch: channels up and down, OK for the channel list, Right
+     and Info for what's on, Play / Pause.  Every other button does nothing, so nothing gets recorded, deleted or
+     changed by accident.  OK, the arrows and Back still get around every screen (FIXED). */
+  var KIDS_KEEP = { player: { ok: 'list', up: 'chprev', down: 'chnext', chup: 'chnext', chdown: 'chprev', right: 'osd', info: 'osd', playpause: 'playpause' }, guide: {}, list: {} };
+  function kids() {
+    var p = {};
+    Object.keys(KIDS_KEEP).forEach(function (c) {
+      var x = p[c] = {};
+      BUTTONS.forEach(function (b) {
+        [b[0], 'long:' + b[0]].forEach(function (k) { if (!fixed(c, k)) x[k] = KIDS_KEEP[c][k] || 'none'; });
+      });
+    });
+    return p;
+  }
+  var PROFILE_SETS = { standard: {}, magic: MAGIC, box: BOX_PLAIN, classic: CLASSIC, kids: null };
+  function profileSet(id) { return id === 'kids' ? kids() : PROFILE_SETS[id] || {}; }
+  // What a button does in a profile: the profile's own choice, else this device's out of the box.
+  function profileValue(id, context, btn, set) {
+    var p = (set || profileSet(id))[context] || {};
+    if (Object.prototype.hasOwnProperty.call(p, btn)) return p[btn];
+    return defaults(context)[btn] || 'none';
+  }
+  function profile() { var p = (Store.settings || {}).remoteProfile; return PROFILE_SETS.hasOwnProperty(p) ? p : 'standard'; }
+  // Has a button been changed since the profile was picked?  Every screen, every button and its Hold, learned ones too.
+  function changed() {
+    var id = profile(), set = profileSet(id), diff = false;
+    Object.keys(DEFAULTS).forEach(function (c) {
+      BUTTONS.concat(learned()).forEach(function (b) {
+        [b[0], 'long:' + b[0]].forEach(function (k) {
+          if (!diff && !fixed(c, k) && (get(c, k) || 'none') !== profileValue(id, c, k, set)) diff = true;
+        });
+      });
+    });
+    return diff;
+  }
+  /* Puts a profile's buttons in place: every screen back as it came, then the profile's changes.  The remote kind
+     follows (a Magic Remote's buttons are recommended with the Magic Remote profile). */
+  function useProfile(id) {
+    if (!PROFILE_SETS.hasOwnProperty(id)) return;
+    var m = JSON.parse(JSON.stringify(DEFAULTS)), p = profileSet(id);
+    Object.keys(p).forEach(function (c) { m[c] = m[c] || {}; Object.keys(p[c]).forEach(function (b) { m[c][b] = p[c][b]; }); });
+    m.v2 = m.v3 = m.v4 = 1;
+    Store.settings.keymap = m;
+    Store.settings.remoteProfile = id;
+    Store.settings.remoteKind = id === 'magic' ? 'magic' : id === 'standard' && !onBox() ? 'standard' : '';
+    Store.saveSettings();
+  }
+  /* The profiles this device offers, in the order that suits it, the one that fits the remote in use marked.
+     webOS: LG's remote, then the Magic Remote (marked when one has been seen).  A box: its own remote, then whichever
+     fits what's connected first (a remote with colour buttons, like a Magic Remote on a SHIELD, or one without), then
+     the other.  The phone app's remote sends this device's buttons, so it works with any of them. */
+  function profiles() {
+    var magic = { id: 'magic', label: 'Magic Remote', sub: 'No Play, Record or Info buttons: record, pause and stream info go on Hold of the colour buttons' };
+    var box = { id: 'box', label: 'Box remote, no colour buttons', sub: 'What the colour buttons do goes on Menu, the star, Hold OK and Hold Back' };
+    var classic = { id: 'classic', label: 'Classic', sub: 'OK in fullscreen opens the channel list, Hold OK the options, Left the last channel' };
+    var kidsP = { id: 'kids', label: 'Minimal / kids', sub: 'Channels, the channel list and what\'s on.  Every other button does nothing' };
+    var list, fit;
+    if (onBox()) {
+      var col = colors();
+      list = [{ id: 'standard', label: 'This box\'s remote', sub: 'The buttons as they come on this box' }].concat(col ? [magic, box] : [box, magic]);
+      fit = col ? 'magic' : 'box';
+    } else {
+      list = [{ id: 'standard', label: 'LG remote', sub: 'The buttons as they come, for LG\'s standard remote' }, magic];
+      fit = remote().magic ? 'magic' : 'standard';
+    }
+    list = list.concat([classic, kidsP]);
+    list.forEach(function (p) { p.fits = p.id === fit; });
+    return list;
+  }
+
   /* Which remote is in use.  webOS doesn't say, so TiviBro goes by what it has seen: the Magic Remote's
      pointer, and the Info button (key 457, which most Magic Remotes don't have).  Remembered on this TV. */
   /* Colour buttons: every LG remote has them, most Android TV remotes (the Shield's, Google TV's) don't.  On a box
      the button legends leave Red, Green, Yellow and Blue out until one has been pressed there (sawColors, this
      device's own: webedit.js KEEP_LOCAL); what they do is also on Hold OK, the side menu or the OK menu. */
-  function colors() { return !(typeof Platform !== 'undefined' && Platform.android) || !!(Store.settings || {}).sawColors; }
+  function colors() {
+    if (!onBox()) return true;
+    var h = has('red');
+    // What the box says about its remote decides; an older app that can't say: a colour button pressed here once.
+    return h === null ? !!(Store.settings || {}).sawColors : h;
+  }
   function sawColor() { if (Store.settings && !Store.settings.sawColors) { Store.settings.sawColors = true; Store.saveSettings(); } }
   function remote() {
     var s = Store.settings || {};
@@ -176,6 +370,9 @@ var Keymap = (function () {
     defaultOf: recommended, magicRemote: magicRemote, missing: missing, useMagic: useMagic, MAGIC: MAGIC,
     get: get, set: set, reset: reset, label: label, hasLong: hasLong, fixed: fixed, remote: remote, buttonsFor: buttonsFor, bufferHint: bufferHint,
     allButtons: allButtons, learn: learn, alias: alias,
-    setContext: function (c) { ctx = c; }, get context() { return ctx; }
+    setContext: function (c) { ctx = c; }, get context() { return ctx; },
+    has: has, saw: saw, buttonsHere: buttonsHere, remotes: remotes, remoteName: remoteName, BOX: BOX,
+    // Remote profiles: the ones this device offers, the one in use, whether buttons changed since, and picking one.
+    profiles: profiles, profile: profile, changed: changed, useProfile: useProfile, profileValue: profileValue
   };
 })();

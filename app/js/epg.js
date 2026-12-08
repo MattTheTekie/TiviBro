@@ -451,6 +451,14 @@ var Epg = (function () {
     return { now: now, next: next };
   }
 
+  // The next [n] programmes after what's on now (the Channels screen's "later" lines): [] while the guide loads.
+  function upcoming(ch, n) {
+    var list = request(ch), t = Date.now(), out = [];
+    if (!list) return out;
+    for (var i = 0; i < list.length && out.length < n; i++) if (list[i].s > t && list[i].e > list[i].s) out.push(list[i]);
+    return out;
+  }
+
   /* ---------- XMLTV worker ---------- */
   function workerMain() {
     // norm() and pubKeys() arrive as self.norm and self.pubKeys (see work()): the release build
@@ -506,6 +514,8 @@ var Epg = (function () {
         var est = !size && src.known > 0;
         self.postMessage({ progress: { src: i + 1, of: d.sources.length, host: src.host, bytes: bytes, total: est ? Math.max(src.known, bytes) : size, est: est, programmes: total, channels: chans.length } });
       }
+      /* Reads one XMLTV guide source in the app (when the helper isn't used): its channels and programmes, matched to
+         the playlist's channels, kept under the size limit for this TV.  i: the source's place in the list. */
       function one(src, i) {
         var got = {}, buf = '', n = 0, inFile = 0, off = (+src.offset || 0) * 60000, P = src.pub, wantP = {}, cand = {}, over = 0, kept = 0;
         var RE = /<programme\b([^>]*)>([\s\S]*?)<\/programme>/g;
@@ -518,6 +528,8 @@ var Epg = (function () {
           }
           cand = {};
         }
+        /* Takes the complete channels and programmes out of what has come of the file so far (buf), keeps those for
+           the playlist's channels, and leaves the unfinished end for the next piece.  final: the file has ended. */
         function eat(final) {
           CH.lastIndex = 0;
           var c, lastC = 0;
@@ -787,6 +799,9 @@ var Epg = (function () {
     try { var m = JSON.parse(localStorage.getItem(RUN) || '{}') || {}; if (v) m[kind] = v; else delete m[kind]; localStorage.setItem(RUN, JSON.stringify(m)); } catch (e) {}
   }
   var paused = null;
+  /* Before a guide load, after earlier loads were cut short: one cut short by TiviBro being closed or updated starts
+     again as normal; on a TV short of memory, the source it closed on is left out, and more closes pause the guide.
+     Returns whether to go on. */
   function guard(kind, sig, force) {
     var prev = runGet(kind), tries = prev && prev.sig === sig ? prev.tries || 0 : 0;
     if (force) tries = 0;
@@ -1038,6 +1053,8 @@ var Epg = (function () {
   /* p: whose guide (the first playlist's when not given).  Another playlist's guide is added beside the
      first's (ingest), with its own crash guard ("main@<id>"). */
   var ADDED_WAIT = 3 * 3600e3;
+  /* Loads the provider's and your own guide sources (XMLTV) for a playlist, through the helper when it's there (it
+     keeps the guide), else in the app.  force: read them again now. */
   function loadXml(force, notice, p) {
     p = p || P();
     var first = p.id === P().id, srcs = sources(p), pid = first ? '' : p.id, gk = first ? 'main' : 'main@' + p.id;
@@ -1273,6 +1290,8 @@ var Epg = (function () {
       return hCached('main', sig, pid);
     });
   }
+  /* Starts the guide for a channel list: clears what was kept, then loads the guide sources and the public guide for
+     the playlists that are on. */
   function init(lib, force) {
     cache.clear(); queue.length = 0; matched = {}; icons = {}; chList = []; status = { at: 0, sources: [] }; idPl = {}; alias = {}; statusOf = {};
     pubMatched = {}; pubList = []; pubStatus = null; pubGen++;
@@ -1398,6 +1417,9 @@ var Epg = (function () {
     // (A channel playing with no picture size, a radio station: nothing to wait for.)
     return h >= 2160 || (!h && !(st && st.state === 'playing'));
   }
+  /* Loads the public guide for the channels the provider's guide leaves out: picks the country files those channels
+     need, waits while the channel list reloads or something plays on a small TV, and matches them in.  gen: a newer
+     call makes this one give up. */
   function loadPub(gen) {
     // Not while the channel list reloads: that is the TV's busiest moment (issue #24).
     var b = typeof Source !== 'undefined' && Source.busy ? Source.busy() : null;
@@ -1570,6 +1592,8 @@ var Epg = (function () {
      the app holds (the provider's per-channel guide, a guide read in the app) are looked at here; a guide
      the helper keeps is looked through by the helper (/guide/find), which sends back where they are. */
   var findMemo = {};
+  /* Finds guide programmes whose description has all the words (for the watchlist's Look in descriptions and Search),
+     at most max, kept for two minutes. */
   function findDesc(words, max) {
     words = (words || []).map(function (w) { return String(w).trim(); }).filter(function (w) { return w.length >= 2; });
     max = max || 500;
@@ -1659,7 +1683,7 @@ var Epg = (function () {
   }
 
   return { _flag: { progFlag: progFlag, readFlag: readFlag },
-    untangle: untangle, pastOf: pastOf, pubPick: function (miss) { return pubPick(miss); }, init: init, request: request, nowNext: nowNext, search: search, during: during, findDesc: findDesc, keyOf: keyOf, epgId: epgId, assign: assign, rankGuide: rankGuide, nowOn: nowOn, norm: norm, desc: desc, snippets: snippets,
+    untangle: untangle, pastOf: pastOf, pubPick: function (miss) { return pubPick(miss); }, init: init, request: request, nowNext: nowNext, upcoming: upcoming, search: search, during: during, findDesc: findDesc, keyOf: keyOf, epgId: epgId, assign: assign, rankGuide: rankGuide, nowOn: nowOn, norm: norm, desc: desc, snippets: snippets,
     get inHelper() { return hMode; },
     // A channel's guide id as its own playlist's guide names it (without an alias's playlist id).
     guideId: function (ch) { var id = epgId(ch); return id ? bare(id) : ''; },

@@ -13,16 +13,16 @@ var VodHome = (function () {
   function T(x, v) { return typeof I18n !== 'undefined' ? I18n.t(x, v) : x; }
   var $ = function (id) { return document.getElementById(id); };
   var built = false, open_ = false, kind = 'movie', A = null, shelves = [], at = 0, pos = {}, views = [], bdImg = null, mode = 'home', wall = null, wallAt = 0, imgs = [], imgBusy = 0;
-  var TILE_STEP = 272, VIS = 7, POOL = VIS + 2, ROW_H = 492, WALL_COLS = 6, WALL_ROW = 470, size = 'large';
+  var TILE_STEP = 272, VIS = 7, POOL = VIS + 2, ROW_H = 524, WALL_COLS = 6, WALL_ROW = 470, size = 'large';
   /* Poster size (Settings > Movies and shows > Poster size, and Red here; discussion #184).  Each size
      moves the posters (step), how many are on screen (vis), a shelf's height (row) and the wall's rows; the CSS
      (.vod-home.ps-medium, .ps-small) sizes the posters and, for the smaller ones, makes the title at the top
      shorter so more shelves show: Large one shelf and the next one's name, Medium a shelf and half the next,
-     Small about two. */
+     Small about two.  Each row leaves about 30 px between a poster's year line and the next shelf's name. */
   var SIZES = {
-    large: { step: 272, vis: 7, row: 492, cols: 6, wrow: 470 },
-    medium: { step: 220, vis: 8, row: 452, cols: 8, wrow: 420 },
-    small: { step: 182, vis: 10, row: 398, cols: 9, wrow: 360 }
+    large: { step: 272, vis: 7, row: 524, cols: 6, wrow: 470 },
+    medium: { step: 220, vis: 8, row: 470, cols: 8, wrow: 420 },
+    small: { step: 182, vis: 10, row: 412, cols: 9, wrow: 360 }
   };
   // The size picked, applied: a new size empties the shelves' and the wall's tiles, which draw() and drawWall() make again.
   function applySize() {
@@ -225,6 +225,8 @@ var VodHome = (function () {
     return { order: order, off: function (k) { return c.off && c.off[k] != null ? !!c.off[k] : listsFor().some(function (l) { return l.key === k && l.off; }); } };
   }
   function catById() { var m = {}; A.cats().forEach(function (c) { if (!c.head) m[c.id] = c; }); return m; }
+  /* The Movies or Shows home's shelves in your arranged order: Continue watching, My list, newest, each category
+     pinned, and the rest. */
   function build() {
     var d = A.data(); if (!d) return [];
     var ar = arrangement(), cats = catById(), out = [];
@@ -308,6 +310,8 @@ var VodHome = (function () {
     return { el: el, h: h, sub: sub, pool: pool };
   }
   function current() { if (mode === 'wall') return wall && wall.items[wallAt]; var s = shelves[at]; return s && s.items[pos[s.id] || 0]; }
+  /* Draws the Movies or Shows home: the hero and the shelves around the focused one, with tiles sliding without one
+     layout per tile. */
   function draw() {
     // jumped: the tiles moved without sliding, given their slide back after one layout for all of them (one per tile
     // made a held button on the Movies home lag on a Fire TV stick and the onn 4K).
@@ -374,6 +378,42 @@ var VodHome = (function () {
     if (d.plot) box.appendChild(U.el('p', 'media-summary', d.plot));
     var line = A.where(it) || [d.cast ? 'Cast: ' + d.cast : '', d.director ? 'Director: ' + d.director : ''].filter(Boolean).join('   ·   ');
     if (line) box.appendChild(U.el('div', 'media-caption', line));
+    heroButtons(box, it);
+  }
+  /* The hero's buttons: Play (Open for a show), Trailer when it has one, More (its options).  ▲ from the first
+     shelf moves onto them, ◀ ▶ along, OK presses, ▼ back down; ▲ from them goes round to the last shelf, as ▲ on
+     the first shelf did before. */
+  var heroAt = -1;
+  function heroList(it) {
+    var out = [{ id: 'play', label: kind === 'series' ? T('Open') : T('Play'), run: function () { A.open(it); } }];
+    var t = A.trailer && A.trailer(it);
+    if (t) out.push({ id: 'trailer', label: T('Trailer'), run: function () { A.playTrailer(t); } });
+    out.push({ id: 'more', label: T('More'), run: function () { A.menu(it); } });
+    return out;
+  }
+  function heroButtons(box, it) {
+    var row = U.el('div', 'vh-btns'), list = heroList(it);
+    if (heroAt >= list.length) heroAt = list.length - 1;
+    list.forEach(function (b, i) {
+      var el = U.el('div', 'vh-btn' + (b.id === 'play' ? ' main' : '') + (heroAt === i ? ' sel' : ''));
+      if (b.id === 'play') el.appendChild(U.el('i', 'vh-play'));
+      el.appendChild(document.createTextNode(b.label));
+      el.addEventListener('click', function () { heroAt = i; b.run(); });
+      row.appendChild(el);
+    });
+    box.appendChild(row);
+  }
+  // A key while the hero's buttons have the focus.
+  function heroKeys(a) {
+    var it = current(), list = it ? heroList(it) : [];
+    if (a === 'left') heroAt = Math.max(0, heroAt - 1);
+    else if (a === 'right') heroAt = Math.min(list.length - 1, heroAt + 1);
+    else if (a === 'ok') { var b = list[heroAt]; if (b) b.run(); return; }
+    else if (a === 'down' || a === 'back') heroAt = -1;
+    else if (a === 'up') { heroAt = -1; if (shelves.length > 2) at = shelves.length - 1; draw(); return; }
+    else return;
+    $('vodHome').classList.toggle('hero-on', heroAt >= 0);
+    hero(true); hints();
   }
 
   /* ---------- the wall: one shelf's every title as posters ---------- */
@@ -454,6 +494,7 @@ var VodHome = (function () {
     var c = (cats || catById())[k.slice(4)]; return c ? 'Category: ' + c.name : 'A category no longer there';
   }
   function setOrder(order, off) { var c = cfg(); c.order = order; c.off = off; save(); changed(); }
+  // Arrange the Movies or Shows home: the order of its shelves, which are on, and pinning a category.
   function arrangeMenu(focus) {
     var ar = arrangement(), c = cfg(), cats = catById();
     var phone = typeof Settings !== 'undefined' && Settings.capturing && Settings.capturing();
@@ -539,8 +580,11 @@ var VodHome = (function () {
   function ok() { var it = current(); if (it) A.open(it); }
   function hints() {
     if (!open_ || UI.modalOpen) return;
+    if (heroAt >= 0 && mode !== 'wall') { UI.hints([['', 'OK  choose'], ['', '◀ ▶  move'], ['', '▼  shelves', 'down'], ['', '▲  last shelf', 'up']]); return; }
     UI.hints([['', kind === 'series' ? 'OK  open' : 'OK  play'], ['', 'Hold OK  options', 'hold'], ['', mode === 'wall' ? (wall && wall.back ? 'Back  categories' : 'Back  shelves') : 'Back  menu', 'back'], ['red', 'Order and shelves'], ['green', 'All categories'], ['yellow', 'Search'], ['blue', 'Settings']]);
   }
+  /* Remote buttons on the Movies or Shows home: the shelves and the hero's buttons, the poster wall, and the colour
+     buttons (options, the list, search this kind, settings). */
   function keys(a) {
     if (a === 'red') { options(); return true; }
     if (a === 'green') { var s0 = mode === 'wall' ? wall : shelves[at]; A.list(s0 && s0.cat, current()); return true; }
@@ -548,6 +592,7 @@ var VodHome = (function () {
     if (a === 'yellow') { Views.switchTab('search'); Search.open(undefined, kind === 'series' ? 'shows' : 'movies'); return true; }
     if (a === 'blue') { Settings.openFrom('vod'); return true; }            // Back there comes back here
     if (a === 'hold' || a === 'info') { if (current()) A.menu(current()); return true; }
+    if (heroAt >= 0 && mode !== 'wall') { heroKeys(a); return true; }
     if (a === 'ok') { ok(); return true; }
     if (mode === 'wall') {
       var n = wall.items.length, c = wallAt % WALL_COLS;
@@ -563,7 +608,7 @@ var VodHome = (function () {
     // Back from further down or along: the first shelf's start first; from there, the menu.
     if (a === 'back' && (at > 0 || i > 0)) { at = 0; if (shelves[0]) pos[shelves[0].id] = 0; draw(); }
     else if (a === 'back' || (a === 'left' && i === 0)) Views.tabBar(restore);
-    else if (a === 'up') { if (at > 0) { at--; draw(); } else if (!UI.repeating && shelves.length > 2) { at = shelves.length - 1; draw(); } }
+    else if (a === 'up') { if (at > 0) { at--; draw(); } else if (!UI.repeating && current()) { heroAt = 0; $('vodHome').classList.add('hero-on'); hero(true); hints(); } }
     else if (a === 'down') { if (at < shelves.length - 1) { at++; draw(); } else if (!UI.repeating && shelves.length > 2) { at = 0; draw(); } }
     else if (s && (a === 'left' || a === 'right' || a === 'chup' || a === 'chdown')) {
       var j = i + (a === 'left' ? -1 : a === 'right' ? 1 : a === 'chup' ? -6 : 6);
@@ -607,7 +652,7 @@ var VodHome = (function () {
   function show(k, api, fresh) {
     setup(); A = api;
     if (k !== kind || fresh) { at = 0; pos = {}; mode = 'home'; wall = null; $('vodHome').classList.remove('wall'); }
-    kind = k; open_ = true;
+    kind = k; open_ = true; heroAt = -1; $('vodHome').classList.remove('hero-on');   // back on the shelves, not the hero's buttons
     $('viewVod').classList.add('home-on'); document.body.classList.add('vod-home-open');
     UI.setHandler(keys);
     applySize(); refresh(); fetchLists(); fetchTop();

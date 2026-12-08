@@ -421,6 +421,8 @@ function vodItems(L, cat, cb, max, from) {
    the shows other players list, and the movie module has only a few marked as series (issue #113: 58 of a
    category's thousand).  A portal without it (an error or nothing at all) keeps the movie module's shows. */
 function seriesOf(L) { var V = vodOf(L); return V.series || (V.series = { own: null, cats: null, catsAt: 0, lists: {} }); }
+/* A Stalker portal's shows categories: from its own shows module when it has one, else the movie module's (its shows
+   are among the movies).  Kept for a while. */
 function seriesCats(L, cb) {
   var S = seriesOf(L);
   if (S.own === false) return vodCats(L, cb);
@@ -445,18 +447,33 @@ function seriesCats(L, cb) {
     }, 'series');
   });
 }
-function showItems(L, cat, cb, max, from) {
+/* The shows module's titles that are shows (discussion #248: a portal listed its movie categories under Shows too,
+   "ENGLISH MOVIES" with movies in it).  When the portal marks some titles of a read is_series 1 and others 0, its
+   marks mean something and the 0 ones are movies: they stay under Movies only.  A portal that marks none (or all)
+   keeps every title, as before.  What a read held goes to the log once per category, for a problem report. */
+var showsNoted = {};
+function onlyShows(list, cat, log) {
+  var yes = 0, no = 0;
+  list.forEach(function (x) { if (+x.is_series === 1 || x.is_series === true) yes++; else if (x.is_series != null && +x.is_series === 0) no++; });
+  var mixed = yes > 0 && no > 0;
+  if (log && list.length && !showsNoted[cat]) {
+    showsNoted[cat] = 1;
+    log({ lv: 'info', event: 'stalker shows', mainInfo: JSON.stringify({ cat: cat, titles: list.length, marked: yes, movies: no, left: mixed ? no : 0 }) });
+  }
+  return mixed ? list.filter(function (x) { return !(x.is_series != null && +x.is_series === 0); }) : list;
+}
+function showItems(L, cat, cb, max, from, log) {
   from = from > 0 ? from : 0;
   var S = seriesOf(L);
   function fromVod() { vodItems(L, cat, function (e, items) { cb(e, e ? null : items.filter(function (x) { return x.series; })); }, max, from); }
-  if (S.own === null) return seriesCats(L, function (e) { if (S.own === null) return e ? cb(e) : fromVod(); showItems(L, cat, cb, max, from); });
+  if (S.own === null) return seriesCats(L, function (e) { if (S.own === null) return e ? cb(e) : fromVod(); showItems(L, cat, cb, max, from, log); });
   if (!S.own) return fromVod();
   var key = (cat || '*') + (max > 0 ? '~' + max : '') + (from ? '@' + from : ''), hit = S.lists[key];
   if (hit && Date.now() - hit.at < VOD_FOR) return cb(null, hit.items);
   if (max > 0 && S.lists[cat || '*'] && Date.now() - S.lists[cat || '*'].at < VOD_FOR) return cb(null, S.lists[cat || '*'].items.slice(from, from + max));
   shared(keyOf(L) + '|series|' + key, cb, function (cb) { vodPages(L, cat || '*', function (e, list) {
     if (e) return cb(e);
-    var items = list.filter(function (x) { return x && x.id != null; }).map(function (x) { var y = slim(x, L); y.series = true; y.module = 'series'; return y; });
+    var items = onlyShows(list.filter(function (x) { return x && x.id != null; }), cat, log).map(function (x) { var y = slim(x, L); y.series = true; y.module = 'series'; return y; });
     S.lists[key] = { at: Date.now(), items: items };
     cb(null, items);
   }, 'series', max, from); });
@@ -466,6 +483,7 @@ function showItems(L, cat, cb, max, from) {
    folders never read never could be).  The first SEARCH_PAGES pages; kept as a list of their own, so playing one
    finds its link (findItem), and only the last SEARCH_KEEP searches are kept.  type: 'vod' or 'series'. */
 var SEARCH_PAGES = 3, SEARCH_KEEP = 8;
+// Searches a Stalker portal for movies or shows (its own search, three pages), keeping the last few searches.
 function searchItems(L, type, text, cb) {
   var V = type === 'series' ? seriesOf(L) : vodOf(L), key = 'search:' + text.toLowerCase(), hit = V.lists[key], out = [];
   if (hit && Date.now() - hit.at < VOD_FOR) return cb(null, hit.items);
@@ -537,6 +555,8 @@ function epRows(rows, season, where) {
     return { id: id, episode_num: n, title: epTitle(r, n), container_extension: extOf(r.cmd), season: season, info: { plot: r.description ? String(r.description).slice(0, 600) : '' } };
   });
 }
+/* A Stalker show's seasons and episodes: from its module's list, or the other module when that one has none, each
+   episode with its season's command. */
 function seasons(L, x, cb, alt, log) {
   var type = alt || (x.module === 'series' ? 'series' : 'vod');
   allPages(L, { type: type, action: 'get_ordered_list', movie_id: x.id, season_id: 0, episode_id: 0, category: alt ? '*' : x.cat || '*', fav: 0 }, function (e, rows, js) {
@@ -586,6 +606,8 @@ function seasons(L, x, cb, alt, log) {
     }
   });
 }
+/* Answers Xtream's player_api.php actions from a Stalker portal's movies and shows (categories, lists, search,
+   counts, a title's info and a show's seasons), so the app reads a portal as it reads an Xtream panel. */
 function xc(L, q, res, ALLOW, log) {
   var a = String(q.action || ''), cat = q.category_id ? String(q.category_id) : '*', max = Math.max(0, Math.min(50000, +q.max | 0)), from = Math.max(0, Math.min(1e6, +q.from | 0));
   function fail(e) { send(res, ALLOW, e.auth ? 401 : 502, { error: e.message }); }
@@ -593,7 +615,7 @@ function xc(L, q, res, ALLOW, log) {
   var noted = function () { var n = vodOf(L).subNote; if (n && log) { log({ lv: 'info', event: 'stalker folders', mainInfo: JSON.stringify(n) }); vodOf(L).subNote = null; } };
   if (a === 'get_vod_categories') return vodCats(L, function (e, c) { noted(); e ? fail(e) : send(res, ALLOW, 200, c); });
   if (a === 'get_series_categories') return seriesCats(L, function (e, c) { noted(); e ? fail(e) : send(res, ALLOW, 200, c); });
-  if (a === 'get_series') return showItems(L, cat, function (e, items) { e ? fail(e) : send(res, ALLOW, 200, items.map(asShow)); }, max, from);
+  if (a === 'get_series') return showItems(L, cat, function (e, items) { e ? fail(e) : send(res, ALLOW, 200, items.map(asShow)); }, max, from, log);
   /* search_vod / search_series &q=<words>: the portal's own search (searchItems), as get_vod_streams / get_series rows.
      Shows from a portal with no shows module of its own are its titles marked as shows. */
   if (a === 'search_vod' || a === 'search_series') {
@@ -777,6 +799,8 @@ function vodLinkOf(js) {
   var to = js && typeof js === 'object' ? (linkOf(js.cmd) || linkOf(js.url)) : linkOf(js);
   return to && !/^https?:\/\/localhost[:\/]/i.test(to) ? to : '';
 }
+/* Plays a Stalker portal movie or episode: gets its link from the portal (an episode from its season's command and
+   number) and relays it. */
 function vodPlay(L, id, res, ALLOW, log, port, ext) {
   var em = /^e(\d+)x([A-Za-z0-9_-]+)$/.exec(id);
   if (em) {
@@ -971,6 +995,8 @@ function expiry(L, cb, log) {
   });
 }
 
+/* The Stalker routes (/stalker/...): the channel list, a channel's link, the guide, catch-up, movies and shows as
+   Xtream answers, and the login progress, each for the login in ?stb=. */
 function handle(req, res, ALLOW, log, port) {
   var u = URL_.parse(req.url, true), route = u.pathname;
   if (req.method === 'POST' && route === '/stalker/channels') {
@@ -1045,4 +1071,4 @@ function handle(req, res, ALLOW, log, port) {
   send(res, ALLOW, 404, { error: 'unknown stalker route' });
 }
 
-module.exports = { login: login, channels: channels, expiry: expiry, MODELS: MODELS, _dateOf: dateOf, _findDate: findDate, _wait: function (ms) { return ms; }, handle: handle, _login: login, _apis: apis, _linkOf: linkOf, _fillStream: fillStream, _archDays: archDays, _isHlsLink: isHlsLink, _wholeLinks: wholeLinks, _liveLinks: function () { return liveLinks; }, _vodLinkOf: vodLinkOf, _shapeOf: shapeOf, _reset: function () { vodMem = {}; progress = {}; } };
+module.exports = { login: login, channels: channels, expiry: expiry, MODELS: MODELS, _dateOf: dateOf, _findDate: findDate, _wait: function (ms) { return ms; }, handle: handle, _login: login, _apis: apis, _linkOf: linkOf, _fillStream: fillStream, _archDays: archDays, _isHlsLink: isHlsLink, _wholeLinks: wholeLinks, _liveLinks: function () { return liveLinks; }, _vodLinkOf: vodLinkOf, _shapeOf: shapeOf, _onlyShows: onlyShows, _reset: function () { showsNoted = {}; vodMem = {}; progress = {}; } };

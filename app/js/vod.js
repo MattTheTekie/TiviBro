@@ -53,6 +53,36 @@ var Vod = (function () {
     spDraw();
   }
   function spClose() { var was = sp; sp = null; if (!was) return; var b = $('vodShow'); if (b) b.innerHTML = ''; if ($('viewVod')) $('viewVod').classList.remove('show-on'); document.body.classList.remove('vod-show-open'); }
+  /* The show page's right side: the episode you're part-way through (where you stopped, with a line), else the
+     next one, and the cast as names with their initials (the provider's, else TMDB's).  OK on that episode's card
+     below resumes it. */
+  function spSide(box, s, tv) {
+    var side = U.el('div', 'shp-side'), r = resumeOf(idOf(s)), er = r && r.ep ? resumeOf(r.ep) : null;
+    if (r && r.l) {
+      var rs = U.el('div', 'shp-resume');
+      rs.appendChild(U.el('small', '', er && er.dur ? T('Continue') : T('Up next')));
+      rs.appendChild(U.el('b', '', er && er.dur ? T('{x}, stopped at {y}', { x: r.l, y: clockOf(er.pos) }) : r.l));
+      if (er && er.dur) { var bar = U.el('i', 'shp-rbar'), f = U.el('b'); f.style.width = Math.min(100, Math.round(100 * er.pos / er.dur)) + '%'; bar.appendChild(f); rs.appendChild(bar); }
+      side.appendChild(rs);
+    }
+    var cast = String(s.cast || (tv && tv.cast) || '').split(/\s*,\s*/).filter(Boolean).slice(0, 6);
+    if (cast.length) {
+      side.appendChild(U.el('small', 'shp-casth', T('Cast')));
+      var row = U.el('div', 'shp-cast');
+      cast.forEach(function (n) {
+        var p = U.el('div', 'shp-person');
+        p.appendChild(U.el('span', 'shp-face', n.split(/\s+/).slice(0, 2).map(function (w) { return w.charAt(0).toUpperCase(); }).join('')));
+        p.appendChild(U.el('span', 'shp-pname', RAW(n)));
+        row.appendChild(p);
+      });
+      side.appendChild(row);
+    }
+    if (side.firstChild) box.appendChild(side);
+  }
+  // 42:10 or 1:02:10, for where you stopped.
+  function clockOf(sec) { sec = Math.max(0, Math.floor(sec || 0)); var h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), x = sec % 60; return (h ? h + ':' + U.pad(m) : m) + ':' + U.pad(x); }
+  /* Draws a provider show's page: the backdrop, title, facts, buttons, the side with where you stopped and the cast,
+     the seasons and their episodes. */
   function spDraw() {
     if (!sp) return;
     var box = pageBox(), s = sp.s, tv = typeof Series !== 'undefined' ? Series.show(s.name, s.year, 'strong') : null;
@@ -74,6 +104,7 @@ var Vod = (function () {
     if (trl) { var tb = U.el('div', 'mmp-btn shp-trl' + (sp.zone === 'trl' ? ' sel' : ''), '▶  Trailer'); tb.onclick = function () { watchTrailer(trl); }; info.appendChild(tb); }
     else if (sp.zone === 'trl') sp.zone = 'tabs';
     box.appendChild(info);
+    spSide(box, s, tv);
     if (sp.loading) { box.appendChild(U.el('div', 'shp-empty', 'Loading episodes…')); return; }
     if (!episodes || !episodes.length) { box.appendChild(U.el('div', 'shp-empty', 'This show has no episodes from the provider.')); return; }
     // Season tabs: the picked one stays in view.
@@ -128,6 +159,7 @@ var Vod = (function () {
     for (var j = list.length - 1; j >= 0; j--) { var x = r[idOf(list[j])]; if (x && !finished(x.pos, x.dur)) { at = j; break; } if (x || isWatched(idOf(list[j]))) { at = Math.min(j + 1, list.length - 1); break; } }
     itemsVL.setItems(list, at); onItem();
   }
+  // Remote buttons on a provider show's page: the trailer, the seasons, the episodes, and Back to where it came from.
   function spKeys(a) {
     if (a === 'back') { closeSeries(); if (showFromHome) toHome(); return true; }
     if (a === 'green') { if (homeOn()) toHome(); else Views.switchTab('guide'); return true; }
@@ -216,6 +248,8 @@ var Vod = (function () {
      closed with 130 MB free while folders read on during playback): a category let go comes back from the TV's
      storage (saveNow), not from the portal. */
   function browseMax() { return window.Player && Player.memSafe ? 30000 : vodMax(); }
+  /* Loads a kind's titles (movies or shows) from every playlist that has them, one load at a time.  again: read
+     again. */
   function load(k, again) {
     if (data[k] && !again) return Promise.resolve(data[k]);
     if (asking[k] && !again) return asking[k];
@@ -263,6 +297,8 @@ var Vod = (function () {
     if (anyAll) out.keep = null;
     return out;
   }
+  /* Loads one playlist's movies or shows: from the helper's copy or the provider, a big portal by category, and keeps
+     it for this session.  again: read again even if kept. */
   function loadOne(k, p, again) {
     var old = sets[k][p.id];
     if (old && !again) return Promise.resolve(old);
@@ -295,6 +331,8 @@ var Vod = (function () {
       });
     }
     return full();
+    /* Loads a playlist's movies or shows whole: through the helper (which keeps them), or here when the helper has
+       none, then makes them into the list. */
     function full() {
     if (helped(p)) {
       return fromHelper(k, p).then(function (d) {
@@ -752,6 +790,8 @@ var Vod = (function () {
     w.n++;
     return function () { if (done) return; done = true; if (--w.n <= 0) { w.stop(); if (watchers[key] === w) delete watchers[key]; } };
   }
+  /* Shows how far a big portal's list has come while it loads (counted by the helper), on screen and in the activity
+     row. */
   function watchOne(k, p) {
     var id = 'portal-' + k, what = k === 'series' ? 'shows' : 'movies', stopped = false, timer = null;
     var fmt = function (n) { return Number(n).toLocaleString(); };
@@ -902,6 +942,7 @@ var Vod = (function () {
   function firstOf(v) { return String([].concat(v || [])[0] || '').trim(); }
   // A YouTube id from what a provider sends: the id itself or a whole YouTube link.
   function ytId(v) { var yt = String(v || '').trim(), m = /(?:v=|youtu\.be\/|embed\/)([A-Za-z0-9_-]{11})/.exec(yt); return m ? m[1] : /^[A-Za-z0-9_-]{11}$/.test(yt) ? yt : ''; }
+  // Reads a playlist's movies or shows straight from the provider (Xtream's lists), into the list's items.
   function fetchItems(k, p) {
     var api = Source.api(p, k === 'series' ? 'get_series' : 'get_vod_streams');
     function direct() {
@@ -957,6 +998,7 @@ var Vod = (function () {
       onItem(); homeChanged();
     }).catch(function (e) { U.toast('Could not reload the list: ' + (e && e.message || e), 4000); });
   }
+  // Movies or Shows > Languages: which languages' titles show, picked from the ones the titles carry.
   function langMenu() {
     var d = data[kind]; if (!d) return;
     var counts = d.langs, keep = d.keep;
@@ -983,7 +1025,7 @@ var Vod = (function () {
   function catMenu(c) {
     if (kidsOn()) return;                     // a Kids profile hides and pins nothing
     if (c && c.folder) return folderMenu(c);
-    if (!c || c.head || c.up || c.subUp) return;
+    if (!c || c.head || c.up || c.subUp || c.elseRow) return;
     if (c.subOf) return catMenu(Object.assign({}, c, { id: c.subOf, subOf: null }));   // a collection's row: the collection's own menu
     // Hidden by the category's own playlist (several playlists on).
     var home = catHome(c.id), p = prefs(home.p), h = p.hide || (p.hide = {}), list = h[kind] || (h[kind] = []);
@@ -1091,6 +1133,8 @@ var Vod = (function () {
     row.classList.toggle('ghead', !!c.head);                    // a playlist's heading (several playlists on)
     row._n.textContent = c.name; row._t.textContent = c.count != null ? String(c.count) : '';
   }
+  /* Draws one row of the Movies or Shows list: poster (TheTVDB's when the provider's won't load), name, year, rating
+     and progress. */
   function renderItem(row, it) {
     if (!row._n) {
       // A picture that won't load: TheTVDB's poster instead, if it has one (artfill.js).
@@ -1103,7 +1147,9 @@ var Vod = (function () {
     var img = it.cover || '';
     row._it = it;
     if (!img) artFill(it);
-    if (row._src !== img) { row._src = img; row._img.style.visibility = img ? 'visible' : 'hidden'; row._img._tries = 0; if (img) row._img.src = img; else row._img.removeAttribute('src'); }
+    // '' (not 'visible') shows the picture: 'visible' overrides the hidden screen, and on a box stays drawn over the
+    // picture in fullscreen (a column of posters, issue #319).
+    if (row._src !== img) { row._src = img; row._img.style.visibility = img ? '' : 'hidden'; row._img._tries = 0; if (img) row._img.src = img; else row._img.removeAttribute('src'); }
     row._n.textContent = it.ep ? it.label : it.name;
     var d = data[kind], many = d && (!d.keep || Object.keys(d.keep).length > 2) && Object.keys(d.langs || {}).length > 2;
     var id = idOf(it), r = resumeOf(id), show = kind === 'series' && !it.ep;
@@ -1228,6 +1274,16 @@ var Vod = (function () {
   /* The categories by language for the folders, the hidden ones (hid: { id: 1 }) left out first, so a language
      hidden whole (Hide this language) has no folder left, and a folder counts only what it shows (issue #173). */
   function forFolders(cats, hid) { return byLang(cats.filter(function (c) { return !hid[c.id]; }), true); }
+  // The Probably movies / Probably shows row (catList), folded or open, per kind until TiviBro restarts.
+  var ELSE = '@elsewhere', elseOpen = {};
+  function toggleElse() {
+    elseOpen[kind] = !elseOpen[kind];
+    var cl = catList(), at = cl.findIndex(function (x) { return x.id === ELSE; });
+    catsVL.setItems(cl, Math.max(0, at)); onCat(catsVL.sel, catsVL.current()); hints();
+  }
+  /* The category list on the left of Movies or Shows: Continue watching, My list, Newest, Recently added, then the
+     playlist's categories in your order, with a big portal's languages and collections, and the other kind's
+     categories folded into one row at the end. */
   function catList() {
     var d = data[kind];
     if (!d) return [];
@@ -1265,7 +1321,14 @@ var Vod = (function () {
     if (!d.multi && foldersOn()) cats = inFolders(cats);
     var inSub = false;
     if (!d.multi && d.browse && !kidsOn()) { cats = bySub(cats, labels); inSub = cats.some(function (c) { return c.subUp; }); }
+    // Inside an opened collection its folders all stay in view (the folding row is for the top list only).
+    var inSubOpen = inSub;
     cats.forEach(function (c) {
+      // A collection's row goes with the other kind's categories too, when the collection looks like the other kind.
+      if (c.subOf && !inSubOpen && !hid[c.subOf] && otherKind(d, { id: c.subOf, name: c.name }) && !(catsVL && catsVL.current() && catsVL.current().id === c.id)) { elsewhere.push(c); return; }
+      /* A collection read and found empty of this kind leaves the list as a category does (discussion #248: a movie
+         collection read under Shows stayed there, empty). */
+      if (c.subOf && !inSubOpen && d.browse && (d.catItems[c.subOf] ? !d.catItems[c.subOf].length : d.disk && d.disk[c.subOf] === 0) && !(catsVL && catsVL.current() && catsVL.current().id === c.id)) return;
       if (c.head || c.folder || c.up || c.subOf || c.subUp) { out.push(c); return; }
       if ((!counts[c.id] && !d.browse) || hid[c.id]) return;
       /* A big portal lists every category under both Movies and Shows (issue #118: "ENGLISH | SERIES" in Movies, with
@@ -1276,14 +1339,20 @@ var Vod = (function () {
       var n = d.browse ? countText(d, c.id) : counts[c.id];
       var adult = !!(d.adultCat && d.adultCat[c.id]), row = { id: c.id, name: name, count: n, adult: adult, pl: c.pl || '' };
       if (adult) { later.push(row); return; }
-      if (otherKind(d, c) && !(catsVL && catsVL.current() && catsVL.current().id === c.id)) { elsewhere.push(row); return; }
+      if (!inSubOpen && otherKind(d, c) && !(catsVL && catsVL.current() && catsVL.current().id === c.id)) { elsewhere.push(row); return; }
       // Several playlists: a heading with the playlist's name above its categories.
       if (d.multi && (c.pl || '') !== section) { section = c.pl || ''; var pp = section ? Store.byId(section) : Store.playlist; out.push({ id: '@' + (section || 'first'), head: true, name: (pp && pp.name) || 'Playlist' }); }
       out.push(row);
     });
     // A heading left with nothing under it (its categories hidden, empty or elsewhere) goes.
     out = out.filter(function (r, i) { return !r.head || (out[i + 1] && !out[i + 1].head); });
-    if (elsewhere.length) out = out.concat([{ id: '@elsewhere', head: true, name: kind === 'series' ? I18n.t('Probably movies') : I18n.t('Probably shows') }], elsewhere);
+    /* The other kind's categories (discussion #248: a portal with no shows of its own listed every movie category
+       under Shows) are one row at the end, folded until OK opens them; OK on it again folds them back. */
+    if (elsewhere.length) {
+      var open = !!elseOpen[kind];
+      out.push({ id: ELSE, elseRow: true, name: (open ? '▾ ' : '▸ ') + (kind === 'series' ? I18n.t('Probably movies') : I18n.t('Probably shows')), count: elsewhere.length });
+      if (open) out = out.concat(elsewhere);
+    }
     out = out.concat(later);
     if (kidsOn()) out = out.filter(function (r) { return r.id === CW || r.id === MY || (!r.head && !r.folder && !r.up && !r.subOf && !r.subUp && !r.adult && r.id !== LANGS && r.id !== ALL && r.id !== NEW && Profiles.catOk(kind, r.id)); });
     return out;
@@ -1344,7 +1413,7 @@ var Vod = (function () {
     })();
   }
   // A folder row or the row back out of one: rows that open other rows, not titles.
-  function isNav(cid) { return cid === UP || cid === SUBUP || String(cid).indexOf(FOLDER) === 0 || String(cid).indexOf(SUB) === 0; }
+  function isNav(cid) { return cid === UP || cid === SUBUP || cid === ELSE || String(cid).indexOf(FOLDER) === 0 || String(cid).indexOf(SUB) === 0; }
   function itemsFor(cid) {
     var d = data[kind];
     if (!d) return [];
@@ -1459,7 +1528,7 @@ var Vod = (function () {
     if (episodes) { if (c && c.season != null) { itemsVL.setItems(seasonEps(c.season), 0); onItem(); } return; }
     if (!c || c.head) return;
     var shut = c.adult && !adultOpen();
-    itemsVL.empty = c.id === LANGS ? 'Press OK to pick which languages show' : c.folder ? T('OK opens this language\'s categories') : c.up ? T('OK goes back to every language') : c.subOf ? T('OK opens its folders') : c.subUp ? T('OK goes back to every category') : shut ? 'Press OK and enter the PIN' : 'Nothing here';
+    itemsVL.empty = c.id === LANGS ? 'Press OK to pick which languages show' : c.folder ? T('OK opens this language\'s categories') : c.up ? T('OK goes back to every language') : c.subOf ? T('OK opens its folders') : c.subUp ? T('OK goes back to every category') : c.elseRow ? (elseOpen[kind] ? T('OK folds them away') : T('Categories that look like the other kind.  OK shows them.')) : shut ? 'Press OK and enter the PIN' : 'Nothing here';
     itemsVL.setItems(shut ? [] : itemsFor(c.id), 0); onItem();
     readOn();
   }, 200);
@@ -1590,6 +1659,8 @@ var Vod = (function () {
   }
 
   function mediaOf(it) { var m = it.ep ? null : (kind === 'movie' ? info.get(key(it)) : null); return it.ep ? it.media : m && m.media; }
+  /* The info on the right of Movies or Shows for the focused title: its picture, facts, description, cast, rating and
+     progress, from the provider and TMDB. */
   function showInfo() {
     var it = itemsVL.current(), box = $('vodInfo');
     box.innerHTML = '';
@@ -1641,6 +1712,8 @@ var Vod = (function () {
 
   /* ---------- series drill-down ---------- */
   var seriesAsk = 0;
+  /* Opens a provider show: its page with seasons and episodes from the provider, and TMDB's details when there's a
+     token.  then: called once it's open. */
   function openSeries(s, then) {
     if (homeMode) { toList(null, s); showFromHome = true; setZone('items'); }   // from the home's menu: the episodes are in the list
     $('vodTitle').textContent = 'Loading ' + s.name;
@@ -1756,6 +1829,8 @@ var Vod = (function () {
     mark(id, on); relist(); if (sp) spDraw();
     U.toast(on ? 'Marked as watched' : 'Marked as not watched');
   }
+  /* Hold OK on a movie or show: play, from the start, trailer, My list, watched, download, details, and the
+     category's options.  Reads a movie's details first so its trailer can be offered. */
   function itemMenu(it, fresh) {
     if (!it) return;
     // A movie whose details aren't read yet (the home, the wall): read them first, so its trailer is offered (up to 3 seconds).
@@ -1890,12 +1965,16 @@ var Vod = (function () {
       var c = catsVL && catsVL.current();
       return UI.hints(c && c.id === LANGS ? [['', 'OK  pick languages'], ['', homeOn() ? 'Back  home' : 'Back  menu bar', 'back'], ['green', homeOn() ? 'Home' : 'Guide'], ['blue', 'Settings']]
         // A language folder (issue #173): Red hides the whole language.
+        // The folded Probably movies / Probably shows row.
+        : c && c.elseRow ? [elseOpen[kind] ? ['', 'OK  fold away', 'ok'] : ['', 'OK  show them', 'ok'], ['', homeOn() ? 'Back  home' : 'Back  menu bar', 'back'], ['green', homeOn() ? 'Home' : 'Guide'], ['blue', 'Settings']]
         : c && c.folder ? [['', 'OK  open'], ['', 'Hold OK  hide language', 'hold'], ['', homeOn() ? 'Back  home' : 'Back  menu bar', 'back'], ['red', 'Hide language'], ['green', homeOn() ? 'Home' : 'Guide'], ['blue', 'Settings']]
         : [['', 'OK  open'], ['', homeOn() ? 'Hold OK  pin or hide' : 'Hold OK  hide category', 'hold'], ['', homeOn() ? 'Back  home' : 'Back  menu bar', 'back'], ['red', homeOn() ? 'Pin or hide' : 'Hide category'], ['green', homeOn() ? 'Home' : 'Guide'], ['blue', 'Settings']]);
     }
     UI.hints([['', 'OK  ' + (kind === 'series' ? 'open' : 'play')], ['', 'Hold OK  options', 'hold'], ['', episodes && showFromHome ? 'Back  home' : 'Back  categories', 'back'], ['red', 'Options'], kind === 'movie' || episodes ? ['yellow', 'Watched'] : null, ['green', homeOn() ? 'Home' : 'Guide'], ['blue', 'Settings']]);
   }
 
+  /* Remote buttons on Movies or Shows: the categories, the titles, a show's seasons and episodes, and the colour
+     buttons, by which part has the focus. */
   function keys(a) {
     if (sp) return spKeys(a);
     if (zone === 'cats' && episodes) {
@@ -1915,6 +1994,8 @@ var Vod = (function () {
       else if ((a === 'ok' || a === 'right') && catsVL.current() && catsVL.current().id === LANGS) { if (a === 'ok') langMenu(); }
       else if ((a === 'ok' || a === 'right') && catsVL.current() && (catsVL.current().folder || catsVL.current().up)) openFolder(catsVL.current());
       else if ((a === 'ok' || a === 'right') && catsVL.current() && (catsVL.current().subOf || catsVL.current().subUp)) openSub(catsVL.current());
+      else if (a === 'ok' && catsVL.current() && catsVL.current().elseRow) toggleElse();
+      else if (a === 'right' && catsVL.current() && catsVL.current().elseRow) { if (!elseOpen[kind]) toggleElse(); }
       else if (a === 'right' || a === 'ok') {
         catDeb.cancel(); var c = catsVL.current();
         var go = function () {
@@ -1994,7 +2075,9 @@ var Vod = (function () {
     progress: function (it) { return progressOf(it); }, where: function (it) { return whereOf(it); }, details: function (it, then) { return detailsOf(it, then); },
     isMine: function (it) { return E().myList.indexOf(key(it)) >= 0; }, isWatched: function (it) { return isWatched(idOf(it)); },
     open: function (it) { if (kind === 'series' && !it.ep) { toList(null, it); showFromHome = true; openSeries(it); setZone('items'); } else play(it, false); },
-    menu: function (it) { itemMenu(it); }, list: function (cid, it) { toList(cid, it); }, reload: function () { reloadNow(); }
+    menu: function (it) { itemMenu(it); }, list: function (cid, it) { toList(cid, it); }, reload: function () { reloadNow(); },
+    // The hero's Trailer button (vodhome.js heroButtons): the title's trailer when it has one, and playing it.
+    trailer: function (it) { return trailerOf(it); }, playTrailer: function (t) { watchTrailer(t); }
   };
 
   /* Reload movies and shows now (discussion #36): both lists again from the provider, past the helper's and this
@@ -2015,6 +2098,8 @@ var Vod = (function () {
       if ((t === 'movies' || t === 'shows') && !UI.modalOpen) open(t === 'shows' ? 'series' : 'movie');
     });
   }
+  /* Opens Movies (k 'movie') or Shows (k 'series'): the home or the category list, loading the playlists' titles when
+     they aren't in yet.  keepState: come back where it was. */
   function open(k, keepState) {
     if (!built) build();
     var changed = k !== kind;

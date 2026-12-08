@@ -13,7 +13,8 @@ let fails = 0;
 const ok = (n, c, x) => { console.log((c ? 'PASS ' : 'FAIL ') + n + (x !== undefined && !c ? '  ' + String(x).slice(0, 400) : '')); if (!c) fails++; };
 // The key snippet TvActivity.kt sends, read from it, so the two can't drift apart.
 const kt = fs.readFileSync(path.join(__dirname, '../../android/tv/src/main/java/app/tivibro/tv/TvActivity.kt'), 'utf8');
-const snippet = (/"\(function\(c,t\)\{([\s\S]*?)\}\)\(\$code,'\$type'\)"/.exec(kt.replace(/"\s*\+\s*"/g, '')) || [])[1];
+// (c, t, r): the key code, keydown or keyup, and whether it's a held button's repeat.
+const snippet = (/"\(function\(c,t,r\)\{([\s\S]*?)\}\)\(\$code,'\$type',\$rep\)"/.exec(kt.replace(/"\s*\+\s*"/g, '')) || [])[1];
 
 (async () => {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'tb-android-'));
@@ -61,7 +62,7 @@ const snippet = (/"\(function\(c,t\)\{([\s\S]*?)\}\)\(\$code,'\$type'\)"/.exec(k
     ok('the log says the Android app started it', await page.evaluate(() => Log.lines().some((l) => /started by the Android app/.test(String(l.msg || l)))));
     ok('the key snippet is found in TvActivity.kt', !!snippet);
     // Back and Red, sent the way TvActivity sends them, reach the app as its own buttons.
-    const press = (code) => page.evaluate(({ s, c }) => { (new Function('c', 't', s))(c, 'keydown'); }, { s: snippet, c: code });
+    const press = (code) => page.evaluate(({ s, c }) => { (new Function('c', 't', 'r', s))(c, 'keydown', false); }, { s: snippet, c: code });
     await press(461);
     ok('Back (461) reaches the app as back', await page.evaluate(() => UI.isDown('back')));
     await press(403);
@@ -69,7 +70,7 @@ const snippet = (/"\(function\(c,t\)\{([\s\S]*?)\}\)\(\$code,'\$type'\)"/.exec(k
     /* The settings audit (webOS-only rows stay off a box, and the box changes nothing on webOS): every row label two
        pages deep, as the phone app reads them, here and on a page with no Android bridge. */
     const WEBOS_ONLY = ['Decode DTS and TrueHD on the TV', 'DTS and TrueHD decoders', 'USB sound output', 'USB sound', 'The TV\'s Guide button opens TiviBro', 'The TV\'s Guide button',
-      'Turn the screen off instead', 'Dolby Vision 7 (UHD Blu-ray)', 'Your remote', 'Use the Magic Remote buttons', 'Include test versions', 'Go back to an earlier version'];
+      'Turn the screen off instead', 'Dolby Vision 7 (UHD Blu-ray)', 'Include test versions', 'Go back to an earlier version'];
     const labels = (pg) => pg.evaluate(async () => {
       const out = new Set(), F = Settings.phone;
       const secs = F.sections().sections || F.sections();
@@ -99,20 +100,23 @@ const snippet = (/"\(function\(c,t\)\{([\s\S]*?)\}\)\(\$code,'\$type'\)"/.exec(k
     await tvPage.evaluate(() => { TIVIBRO_VERSION = '0.6.0-alpha.99'; Store.settings.setLevel = 'all'; });
     const tv = await labels(tvPage);
     // Rows that show only with a rooted TV, the converter's state or a Magic Remote seen: not expected in the test browser.
-    const MAYBE = ['Decode DTS and TrueHD on the TV', 'USB sound output', 'The TV\'s Guide button opens TiviBro', 'Use the Magic Remote buttons', 'Go back to an earlier version', 'Check for updates', 'Include test versions'];
+    const MAYBE = ['Decode DTS and TrueHD on the TV', 'USB sound output', 'The TV\'s Guide button opens TiviBro', 'Go back to an earlier version', 'Check for updates', 'Include test versions'];
     const lost = WEBOS_ONLY.filter((l) => MAYBE.indexOf(l) < 0 && tv.labels.indexOf(l) < 0);
     ok('without the bridge (webOS), every one of them is still in Settings', !lost.length, lost.join(' | '));
     ok('...and the Recording section too', tv.secs.indexOf('recording') >= 0, tv.secs.join(','));
     // Updates through the Android app: a check finds the release, Settings offers it, and installing goes to the app.
     const upd = await page.evaluate(async () => {
+      // The release's notes, as GitHub gives them (the box's app gives only the version).
+      const get = U.getJSON; U.getJSON = function (url) { return /releases\/tags\/v0\.6\.0-alpha\.999$/.test(url) ? Promise.resolve({ body: '### New in alpha 999\n- **A new thing**: in detail.' }) : get.apply(U, arguments); };
       await Update.installer();
       await Update.check(false);
-      const before = { state: Update.state.state, v: Update.state.latest && Update.state.latest.version, installer: Update.state.installer };
+      const before = { state: Update.state.state, v: Update.state.latest && Update.state.latest.version, installer: Update.state.installer, notes: (Update.state.latest && Update.state.latest.notes || []).join(' | ') };
       Update.install();
       await new Promise((r) => setTimeout(r, 800));
       return Object.assign(before, { after: Update.state.state, progress: Update.state.progress, installs: window.__installs });
     });
     ok('a box finds its update through the Android app', upd.state === 'available' && upd.v === '0.6.0-alpha.999' && upd.installer === 'android', JSON.stringify(upd));
+    ok('...with the release\'s notes from GitHub, not "No notes for this release"', /A new thing/.test(upd.notes), upd.notes);
     ok('...and installs it through the app, with its progress', upd.installs === 1 && upd.after === 'installing' && upd.progress === 40, JSON.stringify(upd));
     // Android 10 and later: before the first install, a question about opening again afterwards (Display over other
     // apps); the install goes on whatever the answer, and the question comes only once.

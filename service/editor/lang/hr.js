@@ -583,7 +583,6 @@ I18n.add('hr', {
   "For Pluto channels in your playlist.": "Za Pluto kanale u tvojoj playlisti.",
   "For a home media server (DLNA / UPnP), use <b>Add media</b> in the TiviBro phone app (Settings &gt; My media) or on the TV (Settings &gt; My media &gt; Add media &gt; Browse my network).  Turn on media sharing on your server first.  WebDAV servers can be added here too.": "Za kućni medijski poslužitelj (DLNA / UPnP) koristi <b>Dodaj medije</b> u TiviBro aplikaciji na telefonu (Postavke &gt; Moji mediji) ili na TV-u (Postavke &gt; Moji mediji &gt; Dodaj medije &gt; Pregledaj moju mrežu).  Prvo uključi dijeljenje medija na svom poslužitelju.  WebDAV poslužitelji mogu se dodati i ovdje.",
   "For an hour, to the TV's USB drive": "Jedan sat, na USB disk televizora",
-  "For channel names.  Comma separated, like TiviMate.  Spaces count: \" HD\" will not touch \"WHD\".  Upper and lower case do not matter.": "Za nazive kanala.  Odvojeno zarezima, kao u TiviMateu.  Razmaci se računaju: \" HD\" neće dirati \"WHD\".  Velika i mala slova nisu bitna.",
   "For episode files that landed in the wrong show or the wrong season.  It doesn't fix movies: on the TV, hold OK on a movie in My media and choose <b>Find movie details</b> or <b>Change movie details</b>.": "Za datoteke epizoda koje su završile u krivoj seriji ili krivoj sezoni.  Ne popravlja filmove: na TV-u drži OK na filmu u Moji mediji i odaberi <b>Pronađi podatke o filmu</b> ili <b>Promijeni podatke o filmu</b>.",
   "For example Yankees, Bluey, Premier League or Gordon Ramsay": "Na primjer Yankees, Bluey, Premier League ili Gordon Ramsay",
   "For tinkerers: grab exactly the channels you want.": "Za zaljubljenike u detalje: uzmi točno one kanale koje želiš.",
@@ -2441,5 +2440,7 @@ I18n.add('hr', {
   "{n} didn't start.  Tried again in {x} min.": ["{n} se nije pokrenuo.  Ponovno za {x} min.", "{n} se nisu pokrenula.  Ponovno za {x} min.", "{n} se nije pokrenulo.  Ponovno za {x} min."],
   "{x} of {y} channels failed twice, an hour apart.": "{x} od {y} kanala nije uspjelo dvaput, u razmaku od sat vremena.",
   "{x} of {y} tried": "Isprobano {x} od {y}",
-  "Stop": "Zaustavi"
+  "Stop": "Zaustavi",
+  "LIVE": "LIVE",
+  "Up next": "Slijedi"
 });

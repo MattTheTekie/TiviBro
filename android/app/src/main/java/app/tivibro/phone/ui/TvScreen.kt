@@ -83,6 +83,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material.icons.rounded.StarOutline
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.ui.text.input.KeyboardType
@@ -94,6 +95,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -253,6 +255,8 @@ fun TvScreen(
             // Movies and Shows only when the provider has them (an older TiviBro doesn't say: both show).
             // Until the TV has said what it has, the tab a shortcut opened stays (tabs0 above).
             val cur = cur0
+            // An Android TV box: the remote's buttons are its own remote's (Menu and star, no colour buttons).
+            val box = model.tvs.collectAsState().value.firstOrNull { it.tv.id == id }?.tv?.box == true
             // Live's and Library's own tabs as icon chips (TabChips.kt); the Remote and Settings have none.
             if (place == "Live" && live.size > 1) TabChips(live, cur, onPick = { tab = it })
             if (place == "Library" && lib.size > 1) TabChips(lib, cur, onPick = { tab = it })
@@ -270,7 +274,7 @@ fun TvScreen(
                 "Plex" -> key(plexOpen) { PlexTab(model, id, plexOpen, onArrange = { arrange("arrange-plex") }) }
                 "Jellyfin" -> key(plexOpen) { PlexTab(model, id, plexOpen, src = "jellyfin", onArrange = { arrange("arrange-jellyfin") }) }
                 "Settings" -> key(setOpen) { SettingsTab(model, id, startSec = setOpen ?: if (startTab == "Settings") startSec else null, onGo = onGo) }
-                else -> Remote(volume, onKey, onAction, onVolume, onType = { typing = true }, onPowerOff = onPowerOff,
+                else -> Remote(volume, onKey, onAction, onVolume, onType = { typing = true }, onPowerOff = onPowerOff, box = box,
                     top = { QuickGrid(quick, id, state?.open == true, state?.channelKey.orEmpty() + "|" + state?.vodTitle.orEmpty(), onSubs = { subsOpen = true }, onSheet = { quickSheet = it }, onEdit = { quickEdit = true }, editRev = quickRev) },
                     bottom = { QuickGo(quick, state, onTab = { tab = it }, onOld = onAction) })
             }
@@ -329,13 +333,22 @@ private fun NowPlaying(st: NowState?, now: Long, onKey: (String) -> Unit, onOpen
                     else Logo(st.logo, st.number, 48.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text((if (st.number.isNotBlank()) st.number + "  " else "") + st.channel, color = Muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        // LIVE before the channel while what's on is on, as the TV's info bar shows it.
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            val on = st.now?.let { now >= it.start && now < it.end } == true
+                            if (on) {
+                                Text(tr("LIVE"), color = Color.White, fontWeight = FontWeight.ExtraBold, fontSize = 10.sp,
+                                    modifier = Modifier.clip(RoundedCornerShape(4.dp)).background(Bad).padding(horizontal = 5.dp, vertical = 1.dp))
+                                Spacer(Modifier.width(6.dp))
+                            }
+                            Text((if (st.number.isNotBlank()) st.number + "  " else "") + st.channel, color = Muted, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
                         Text(st.now?.title ?: tr("No guide information"), fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         val p = st.now
                         if (p != null && p.end > p.start) {
                             Spacer(Modifier.height(6.dp))
                             LinearProgressIndicator(progress = { ((now - p.start).toFloat() / (p.end - p.start)).coerceIn(0f, 1f) }, color = Accent, trackColor = Panel2, modifier = Modifier.fillMaxWidth())
-                            Text(clock(p.start) + " – " + clock(p.end) + (st.next?.let { "   Next: " + it.title } ?: ""), color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(clock(p.start) + " – " + clock(p.end) + (st.next?.let { "   ·   " + tr("Up next") + " " + clock(it.start) + "  " + it.title } ?: ""), color = Muted, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
                     SubsButton(onSubs)
@@ -403,7 +416,7 @@ private fun Key(icon: ImageVector?, label: String, onClick: () -> Unit, modifier
 
 @Composable
 private fun Remote(volume: Volume?, onKey: (String) -> Unit, onAction: (String) -> Unit, onVolume: (String) -> Unit, onType: () -> Unit, onPowerOff: () -> Unit = {},
-                   top: @Composable () -> Unit = {}, bottom: @Composable () -> Unit = {}) {
+                   box: Boolean = false, top: @Composable () -> Unit = {}, bottom: @Composable () -> Unit = {}) {
     var askOff by remember { mutableStateOf(false) }
     if (askOff) AlertDialog(
         onDismissRequest = { askOff = false }, containerColor = Panel,
@@ -441,7 +454,9 @@ private fun Remote(volume: Volume?, onKey: (String) -> Unit, onAction: (String) 
                     Key(Icons.Rounded.PlayArrow, tr("Play or pause"), { onKey("playpause") }, size = 60.dp)
                     Key(if (volume?.muted == true) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, tr("Mute"), { onVolume("mute") }, size = 60.dp,
                         tint = if (volume?.muted == true) Bad else TextHi)
-                    Key(Icons.Rounded.Info, tr("Info"), { onKey("info") }, size = 60.dp)
+                    // A box's remote has Menu (≡) where an LG remote's Info sits.
+                    if (box) Key(Icons.Rounded.Menu, tr("Menu"), { onKey("menu") }, size = 60.dp)
+                    else Key(Icons.Rounded.Info, tr("Info"), { onKey("info") }, size = 60.dp)
                 }
             } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp, 4.dp, 16.dp, 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 // The quick buttons (QuickGrid), the play keys, the colour keys, the tiles (QuickGo) and channel numbers.
@@ -453,12 +468,20 @@ private fun Remote(volume: Volume?, onKey: (String) -> Unit, onAction: (String) 
                     Key(Icons.Rounded.FastForward, tr("Fast forward"), { onKey("ff") }, size = 52.dp)
                     Key(if (volume?.muted == true) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp, tr("Mute"), { onVolume("mute") }, size = 52.dp,
                         tint = if (volume?.muted == true) Bad else TextHi)
-                    Key(Icons.Rounded.Info, tr("Info"), { onKey("info") }, size = 52.dp)
+                    if (box) Key(Icons.Rounded.Menu, tr("Menu"), { onKey("menu") }, size = 52.dp)
+                    else Key(Icons.Rounded.Info, tr("Info"), { onKey("info") }, size = 52.dp)
                 }
                 Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
-                    listOf("red" to Color(0xFFE5484D), "green" to Color(0xFF30A46C), "yellow" to Color(0xFFF5D90A), "blue" to Color(0xFF3E63DD)).forEach { (k, c) ->
-                        Box(Modifier.size(width = 60.dp, height = 32.dp).clip(RoundedCornerShape(16.dp)).background(c).clickable(onClickLabel = k) { onKey(k) })
+                // An LG remote's colour buttons; a box's remote has a star button instead (and Info is kept here).
+                if (box) Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    Key(Icons.Rounded.StarOutline, tr("Favorite"), { onKey("star") }, size = 52.dp)
+                    Key(Icons.Rounded.Info, tr("Info"), { onKey("info") }, size = 52.dp)
+                } else Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    // Round keys with a coloured dot, the way the TV's hints show the colour buttons.
+                    listOf("red" to Color(0xFFE5484D), "green" to Color(0xFF30A46C), "yellow" to Color(0xFFF2BD68), "blue" to Color(0xFF3B82F6)).forEach { (k, c) ->
+                        Box(Modifier.size(52.dp).clip(CircleShape).background(Panel2).clickable(onClickLabel = k) { onKey(k) }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.size(20.dp).clip(CircleShape).background(c))
+                        }
                     }
                 }
                 Spacer(Modifier.height(18.dp))

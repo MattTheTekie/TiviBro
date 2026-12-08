@@ -4,11 +4,60 @@
 
 <!-- Start each headline with where it applies: [All], [LG webOS], [Android TV], [Phone app] or [Website].  The release notes group by it. -->
 
-## 0.6.0 (alpha 288, 2026-12-07)
+- **[All] One remote profile is now called Classic**: OK in fullscreen opens the channel list, as before.  Texts on screen no longer name other apps.
+
+## 0.6.0 (alpha 292, 2026-12-08)
 
 Pre-release: expect rough edges, and keep a backup before installing.
 
-### New in alpha 288
+### New in alpha 292
+
+- **[All] The quick menu is back to one row of buttons**, with your recent channels below it, as before alpha 290.  The Playback and Channel rows are gone.
+- **[All] A provider problem is a big notice in the middle of the screen**, with what's wrong in plain words, for 20 seconds (it was one small line at the bottom).
+- **[All] Big Stalker portals: the other kind's categories are one folded row**: under Shows, a portal's movie categories (and its movie collections) are in one Probably movies row at the end, and the same for shows under Movies.  OK opens it.  A collection read and found empty leaves the list, as a category does (discussion #248).
+- **[All] The guide's NOW pill is never cut off**: just after the hour or half hour, with the now line near the left edge, half the pill was hidden.  It now stays whole, beside the line.
+- **[All] The guide's focused title keeps its "…" while it waits to scroll**: a long title cut mid-word at the cell's edge looked broken before it started moving.
+
+### In alpha 291
+
+- **[All] Stalker portals: movies no longer show up under Shows.**  When a portal's shows module also holds movies and marks which are which, Shows keeps only the shows (discussion #248).  What each shows category held is in the log for problem reports.
+
+### In alpha 290
+
+- **[All] Remote profiles**: Settings > Remote and buttons starts with Remote profile, a whole set of buttons at once: the device's own remote, Magic Remote, Box remote with no colour buttons, TiviMate-style (OK opens the channel list) and Minimal / kids (channels and little else).  The order suits the device, and the one that fits the connected remote is marked, so a box with a Magic Remote paired lists that first.  Picking one asks before it replaces buttons you changed.
+- **[All] [Phone app] A watchlist word removed takes its reminders off the phone at once**: removing it from the phone's editor left the reminders it set on the phone (and the TV's alerts) until the next sync, up to 15 minutes later.
+- **[Android TV] The onn remote's star and Live TV buttons aren't offered**: Google TV keeps them for itself (they leave the app before it hears them), so Settings, the hints and the remote profiles no longer count on them there.
+- **[All] Movies and Shows home: Play, Trailer and More under the title**: ▲ from the first shelf moves onto them (▲ again goes round to the last shelf, as before).
+- **[All] A paused movie no longer stalls when you come back**: after a few minutes paused, a Plex movie (or any other on the web player) played what it had buffered, then showed Reconnecting 1 / 8.  It now opens again at the same spot when you press play, and Plex is told every 10 s that it's still paused so the server keeps the session.  The player's notices sit on a dark card so they read over a bright picture.
+- **[All] A show's page shows where you stopped, and the cast**: where you stopped (the episode and the time, with a line) or what's up next, and the cast with their initials, on the right.
+- **[All] Zapping shows a strip of channel cards**: with CH + and CH −, the channel shown in the middle and two each side, with their logos and what's on, above the info bar.
+- **[All] The quick menu in rows**: Playback, Channel, then your recent channels, so the buttons no longer run off the edge.  Its button hints are key caps.
+- **[All] Recordings show how full the drive is and how far each one has got**: how full the drive is, in parts (recordings, downloads, the rest) with a key, a red line on what's recording now and a green one with the percentage on a download.
+- **[All] Sports cards carry the teams' colours** along their top edge.
+- **[All] My media: Resume on a show** you're part-way through, with how far you got under it.
+- **[Phone app] The remote shows LIVE and Up next, with round colour keys**: LIVE before the channel, Up next with its time, and round keys with a coloured dot for the colour buttons.
+- **[All] A cleaner fullscreen info bar**: LIVE by the channel, the programme's name large with its start and end either side of the bar and the minutes left, Up next in a card, and six buttons named at most, then "+4 more on Info" (the full info names them all).
+- **[All] Button hints look like buttons**: OK, Back and the arrows show as key caps and the colour buttons as dots, on every screen.
+- **[All] Messages say what kind they are**: an icon (done, a note, a problem) and a line that runs out as the message goes.  Adding or removing a favorite offers Yellow to undo it.
+- **[All] The guide marks now with a NOW pill**, what's on now has its name in bold, and the time under the pill steps aside.
+- **[All] Channels screen: a logo card before anything plays, and until-times**: the window shows the channel's logo and how to play it before anything plays (no black box), each channel says until when its programme runs, and the next three programmes are listed under what's on.
+- **[All] Search before you type** lists what's on now on your Favorites after your past searches.
+- **[All] More room between Movies and Shows shelves**: a little more room between shelves (a poster's year line no longer touches the next shelf's name), and the poster in focus lifts.
+- **[All] The screensaver comes over Settings with a channel in the corner**: the channel playing in the corner of Settings or Search kept the screensaver away for good.  Now it comes after the usual wait with no button pressed on the remote or the phone app; the channel stops while it shows and plays in the corner again once you're back.
+- **[All] Each Settings section has its own icon colour**: the 23 tiles on the Settings home each keep one colour in every theme, so a section is quick to spot.
+- **[Android TV] The update offer says what's new**: a box's offer to install an update, and Settings > System, showed "No notes for this release"; they show the release's notes now.
+
+### In alpha 289
+
+- **[Android TV] Buttons for the box's own remote**: TiviBro asks the box which remote is connected (Fire TV, Shield, onn, Chromecast and Google TV, or any other) and offers and shows hints for only the buttons it has.  Menu (≡) opens the options menu and Hold Menu stream info or a show's details; the star button on onn and Google TV remotes is Favorite; Hold Back goes between the guide and the channel list.  Settings > Remote and buttons names the remote.  Colour buttons no longer show on a box whose remote has none, even after a restore from an LG TV.
+- **[Phone app] The remote matches the TV or box**: on an Android TV box the phone app's remote and the home-screen widget have Menu and the star button where an LG remote has Info and the colour buttons.
+- **[Android TV] No posters over a show's episode**: playing an episode from a show's page on a box left a column of the list's posters over the picture (issue #319).
+- **[All] Hold Green and the other held buttons work in the guide after fullscreen**: Back from fullscreen left the guide without its own button settings, so a Hold Green set to Fullscreen ran Green's press over and over (Channels, then the guide, then fullscreen).  A colour button held where it has no hold now presses once.
+- **[All] Blue in Movies, Shows and My media reaches every setting**: Settings opened there has "All settings" under the way back, for the other sections.
+- **[All] Favorites the provider dropped say so**: when the provider's list no longer has the channels in Favorites (or one of your own groups), the group says they come back by themselves when the provider sends them again, instead of "No Favorites yet".  They're kept.
+- **[Website] A page for people switching players**: tivibro.app/tivimate-alternative compares what TiviMate Premium charges for with TiviBro, says plainly that TiviBro provides no channels, and shows how to move over.
+
+### In alpha 288
 
 - **[All] Download movies and episodes to a USB drive**: Hold OK on a movie or episode in Movies or Shows > Download to the USB drive, or Download the rest of this season.  It comes down as the provider has it, picks up where it stopped after a dropped connection, and is filed like a recording (Movies/<Title (Year)> or TV/<Show>, with its .nfo and poster), so Plex, Jellyfin and Kodi find it.  Convert to MP4 in Recordings writes the title, plot and poster into the file for Apple TV and iPhone.  Needs a USB drive (a rooted TV, or a box).
 - **[All] Downloads to a network share**: with a Windows or WebDAV share chosen in Settings > Recording and live pause > Network share, downloads go there when Record to says so or there's no USB drive, so TVs that aren't rooted can download too.  On a Windows share a dropped connection picks up where it stopped; WebDAV starts the file over.  They're filed and play back like recordings on the share.

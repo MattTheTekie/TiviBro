@@ -504,6 +504,7 @@ var Settings = (function () {
     Convert.status(true).then(function (x) { convSt = x; live(); });
   }
   function convLine() { var r = info('Audio converter', ''); r.value = function () { return Net.port ? Convert.describe(convSt) : 'needs the network helper'; }; return r; }
+  // Settings > Audio and subtitles > Audio converter: when to convert sound, what it can do here, and its status.
   function converterRows() {
     if (typeof Convert === 'undefined') return [];
     var s = S(), out = [];
@@ -593,6 +594,8 @@ var Settings = (function () {
   }
   /* ---------- My media: source management and preferences live outside the movie browser ---------- */
   var mediaLoaded = false;
+  /* Settings > My media: the libraries (each a folder on a server, share or cloud), adding one, and the My media
+     options. */
   function media() {
     if (!mediaLoaded) { mediaLoaded = true; MediaStore.load().then(live); }
     var out = [head('Libraries'),
@@ -1159,6 +1162,8 @@ var Settings = (function () {
     }));
   }
   function traktLook(what, fn) { U.toast(what + '…', 8000); fn().then(function (found) { traktFoundMenu(what.replace(/^Looking (up|for) /, ''), found); }, traktErr); }
+  /* Settings > My media > Trakt lists: the lists from your Trakt account and Trakt's own (trending, popular), each on
+     or off. */
   function traktAdd() {
     if (typeof Trakt === 'undefined') return [];
     var out = [info('A list goes on the tab for what it holds: movies on Movies, TV shows on TV shows, both on Home.  You can change that on the list\'s page.', '')];
@@ -1201,21 +1206,14 @@ var Settings = (function () {
   /* ---------- remote ---------- */
   function remote() {
     var out = [];
+    /* Remote profiles (keymap.js profiles): a whole set of buttons for one kind of remote, in the order that suits
+       this device.  Picking one asks first when buttons were changed by hand, since every button is replaced. */
+    out.push(remoteProfileRow());
     // Which way Up and Down change channel in fullscreen (discussion #60): the two buttons of In the player, swapped.
     out.push(choice('Up and Down in fullscreen', 'Up goes to the channel above in the list (a lower number) unless you change it here.  In the player lets you set each button yourself.',
       ['prev', 'next'], ['Up: the channel above', 'Up: the channel below'],
       function () { return Keymap.get('player', 'up') === 'chnext' ? 'next' : 'prev'; },
       function (v) { Keymap.set('player', 'up', v === 'next' ? 'chnext' : 'chprev'); Keymap.set('player', 'down', v === 'next' ? 'chprev' : 'chnext'); }));
-    /* Which remote: what the recommended buttons follow.  A Magic Remote has no Play / Pause, Stop, ◀◀ ▶▶, Record or
-       Info, so what those do goes on Hold of a colour button (keymap.js MAGIC), one button away. */
-    var seen = Keymap.remote();
-    // LG's Magic Remote or LG's standard one: a box's remote is neither.
-    if (!onBox()) out.push(choice('Your remote', 'Detect it: TiviBro goes by what it has seen (' + (seen.magic ? 'a Magic Remote' : seen.info ? 'a standard remote, with Info' : 'nothing sure yet') + ').  The recommended buttons below follow it.',
-      ['auto', 'magic', 'standard'], ['Detect it', 'Magic Remote', 'Standard remote'],
-      function () { return S().remoteKind || 'auto'; }, function (v) { S().remoteKind = v === 'auto' ? '' : v; save(); build(); }));
-    if (Keymap.magicRemote() && !onBox()) out.push(action('Use the Magic Remote buttons', 'In fullscreen, Hold Red records, Hold Yellow pauses and Hold Blue shows stream info.  Hold Red records in the guide and lists too, and Hold Blue gives a show\'s details in the guide.  OK in fullscreen has them all as well.', function () {
-      var n = Keymap.useMagic(); build(); U.toast(n ? n + (n === 1 ? ' button set' : ' buttons set') + ' for a Magic Remote' : 'Already set for a Magic Remote');
-    }));
     // Each screen's buttons in place (they were four pages).
     out.push(head('In the player')); out = out.concat(keysPage('player'));
     out.push(head('In the guide')); out = out.concat(keysPage('guide'));
@@ -1262,6 +1260,25 @@ var Settings = (function () {
           function (e) { guideKey.on = !v; paint(); U.toast(T('Couldn\'t change the Guide button: {x}', { x: e && e.message || '' }), 6000); });
       })];
   }
+  // The Remote profile row: the one in use (and whether buttons changed since), and a menu to pick another.
+  function remoteProfileRow() {
+    var all = Keymap.profiles(), cur = Keymap.profile();
+    function nameOf(id) { var p = all.filter(function (x) { return x.id === id; })[0]; return p ? T(p.label) : ''; }
+    function pick(p) {
+      function go() { Keymap.useProfile(p.id); build(); U.toast(T('Buttons set for {x}', { x: T(p.label) })); }
+      if (p.id !== cur && Keymap.changed()) UI.confirm(T('Replace your changes?  Every button is set for {x}.', { x: T(p.label) }), T('Replace'), go);
+      else if (Keymap.changed()) UI.confirm(T('Put back {x} as it came?  Your changes go.', { x: T(p.label) }), T('Put back'), go);
+      else go();
+    }
+    return action('Remote profile', T('The buttons for the remote you use.  The phone app\'s remote works with any of them.'), function () {
+      UI.menu(T('Remote profile'), all.map(function (p) {
+        var notes = p.id === cur && p.fits ? T('In use, and suits your remote') : p.id === cur ? T('In use') : p.fits ? T('Suits your remote') : '';
+        return { label: T(p.label), sub: (notes ? notes + '.  ' : '') + T(p.sub), current: p.id === cur, action: function () { pick(p); } };
+      }));
+    }, function () { var n = nameOf(cur); return Keymap.changed() ? T('{x}, changed', { x: n }) : n; });
+  }
+  /* Settings > Remote and buttons > one screen's buttons: each button and its long press, what it does there, and
+     which other button already does the same. */
   function keysPage(ctx) {
     var out = [];
     var acts = Keymap.CONTEXT_ACTIONS[ctx];
@@ -1296,11 +1313,15 @@ var Settings = (function () {
         }));
       }, function () { var a = Keymap.get(ctx, btn); return Keymap.ACTIONS[a || 'none']; });
     }
-    Keymap.allButtons().forEach(function (b) {
+    // On a box, the remote Android says is connected, and only the buttons it has (Keymap.buttonsHere).
+    var rn = onBox() && Keymap.remoteName ? Keymap.remoteName() : '';
+    if (rn) out.push(info(T('Your remote: {x}', { x: rn }), T('Only the buttons it has are listed.  Hold Back, Hold OK and the Menu and star buttons, where it has them, do what colour buttons do on an LG remote.')));
+    Keymap.buttonsHere().forEach(function (b) {
       var arrowish = { up: 1, down: 1, left: 1, right: 1, chup: 1, chdown: 1, back: 1 };
       if (!Keymap.fixed(ctx, b[0])) out.push(slot(b[0], b[1]));
-      // Long presses on arrows would break held scrolling in lists.
-      if (b[0] !== 'back' && !((ctx === 'list' || ctx === 'guide') && arrowish[b[0]]) && !(ctx === 'guide' && (b[0] === 'rew' || b[0] === 'ff'))) out.push(slot('long:' + b[0], I18n.raw(I18n.t('Hold {x}', { x: I18n.t(b[1]) }))));
+      /* Long presses on arrows would break held scrolling in lists.  Hold Back only on a box, where its remote may
+         have little else (Back itself then goes back as it's let go). */
+      if ((b[0] !== 'back' || onBox()) && !((ctx === 'list' || ctx === 'guide') && arrowish[b[0]] && !(b[0] === 'back' && onBox())) && !(ctx === 'guide' && (b[0] === 'rew' || b[0] === 'ff'))) out.push(slot('long:' + b[0], I18n.raw(I18n.t('Hold {x}', { x: I18n.t(b[1]) }))));
     });
     out.push(head(''));
     out.push(action('Reset this screen', '', function () { UI.confirm('Put this screen\'s buttons back as they came?', 'Reset', function () { Keymap.reset(ctx); U.toast('Defaults restored'); build(); }); }));
@@ -1492,6 +1513,8 @@ var Settings = (function () {
     return out;
   }
 
+  /* Settings > Playlists > one playlist's page: use it or make it first, its login or address, guide sources, channel
+     list options, reload, turn off and delete. */
   function playlistPage(p) {
     var s = S(), out = [], only = s.playlists.length < 2, active = p.id === s.active, xc = p.type === 'xtream', part = !active && L.partOf(p.id);
     // Every playlist that is on is in use: this makes it the first one (its groups first, and your
@@ -1683,6 +1706,7 @@ var Settings = (function () {
     UI.menu('Public guide countries', items);
   }
 
+  // Settings > Playlists > one playlist's guide sources: each address with its priority and offset, and adding one.
   function sourcesPage(p) {
     var out = [], list = p.epgSources || (p.epgSources = []);
     if (!list.length) out.push(info('No guide sources yet', ''));
@@ -2452,6 +2476,7 @@ var Settings = (function () {
       .concat(orig ? [{ label: 'Original language', sub: cur === 'orig' ? 'on' : 'the movie or show\'s own: no dub, no commentary', action: function () { set('orig'); } }] : [])
       .concat(U.LANGS.map(function (l) { return { label: l[1], sub: cur === l[0] ? 'on' : '', action: function () { set(l[0]); } }; })));
   }
+  // Settings > Reminders and watchlist: your words and teams, how far ahead to look, and the reminder options.
   function watchlist() {
     var s = S(), out = [], words = Watch.list();
     out.push(action('Add a show, team or name…', 'Matched as whole words in programme titles: "Cars" does not find "Oscars".  Yellow in Search adds what you typed.', function () {
@@ -2590,6 +2615,8 @@ var Settings = (function () {
     return [head('Screensaver'), page('Screensaver', 'The looks (the Earth from space, northern lights, a nebula, your teams and more), when it starts and how bright it is.', 'Screensaver', saverPage,
       function () { return s.saver === 'off' ? T('Off') : s.saverShow === 'dim' ? T('Dim only') : T('{n} looks', { n: SAVER_LOOKS.filter(function (l) { return typeof Saver !== 'undefined' && Saver.lookOn ? Saver.lookOn(l[0]) : true; }).length }); })];
   }
+  /* Settings > Appearance: the screen, burn-in protection, the screensaver, start screen and navigation, clock, text
+     size, themes and the other look rows. */
   function look() {
     var s = S(), out = [head('Screen')];
     out.push(choice('Burn-in protection', 'For OLED TVs left on the guide or a menu: every 90 seconds the screen moves a few pixels, and after 10 minutes without a key press it dims until you press one.  Fullscreen video is left alone.',
@@ -2733,6 +2760,7 @@ var Settings = (function () {
     out.push(info('Hide a channel or group while watching', 'Its options (Red, or hold OK) > Hide with the content filter'));
     out.push(head('PIN'));
   }
+  // Settings > Parental controls: the PIN, what it's for, and the filters.
   function parental() {
     var s = S(), out = [], on = Parental.enabled();
     filterRows(out);
@@ -2856,6 +2884,8 @@ var Settings = (function () {
     }, plexErr);
   }
 
+  /* Settings > System > Help and problems: report a problem, test the connection, speed test, provider status and the
+     log. */
   function diag() {
     var out = [];
     var rp = phoneDoes('editor', action('Report a problem', 'Scan a QR code: your phone fills in a GitHub issue with this TV\'s details and log, logins and server names taken out.  In the phone app it opens the report page there.', function () {
@@ -3035,6 +3065,8 @@ var Settings = (function () {
     out.push(action('Look again', '', function () { olderCache = null; build(); }));
     return out;
   }
+  /* Settings > System > Updates: the version running, the newest one, and how to get it (install here, the Homebrew
+     Channel, the box's updater or Google Play), plus test versions and going back. */
   function updates() {
     var s = S(), out = [], st = Update.state, r = st.latest, cur = Update.current;
     // On a box from Google Play, Play updates it: TiviBro's version only.  Otherwise the Android app's own updater
@@ -3201,6 +3233,8 @@ var Settings = (function () {
     });
     return out;
   }
+  /* Settings > Backups: backups (the phone app, the web editor, a USB drive) and restore points on the TV, with what
+     each holds. */
   function backups() {
     var out = [];
     loadSnaps();
@@ -3307,6 +3341,8 @@ var Settings = (function () {
     it.cls = 'jump'; return it;
   }
   function tip(text) { return { label: text, info: true, cls: 'tip', value: function () { return ''; } }; }
+  /* Settings > Fixes: what to try for each common problem (channels freezing, no sound, the guide, the helper and the
+     rest), each under its own heading. */
   function fixes() {
     // Its rows are what to try, advanced or not: none moves to the Advanced heading here (fixes.adv).
     // Each problem in place, under its own heading (they were a page each).
@@ -3518,6 +3554,8 @@ var Settings = (function () {
   }
   function pageTitle() { var top = stack[stack.length - 1]; return top ? T(top.title) : sec < 0 ? T('Search settings') : navTitle(SECTIONS[sec]); }
   var lastKey = '';
+  /* Draws the Settings page on screen (a section or a sub-page), keeping the focus on the same row when the page is
+     drawn again. */
   function build() {
     var top = stack[stack.length - 1], key = top ? 'p:' + top.title : 's:' + sec;
     /* The same page drawn again (the guide loading, a value changed): what's focused now, so it stays in the same
@@ -3598,9 +3636,15 @@ var Settings = (function () {
     nav.innerHTML = '';
     // Opened with Blue from another screen (openFrom): the way back names that screen.
     var home = cameFrom && stack.length <= cameDepth ? T((Views.TAB_LABELS || {})[cameFrom] || 'Back') : '';
-    var back = U.el('div', 'nav-back' + (zone === 'nav' && navSel < 0 ? ' on' : ''), '‹  ' + (home || (stack.length ? (stack.length > 1 ? T(stack[stack.length - 2].title) : SECTIONS[sec] ? navTitle(SECTIONS[sec]) : T('Search settings')) : T('All settings'))));
+    var back = U.el('div', 'nav-back' + (zone === 'nav' && navSel === backAt() ? ' on' : ''), '‹  ' + (home || (stack.length ? (stack.length > 1 ? T(stack[stack.length - 2].title) : SECTIONS[sec] ? navTitle(SECTIONS[sec]) : T('Search settings')) : T('All settings'))));
     back.addEventListener('click', function () { navBack(); });
     nav.appendChild(back);
+    // Opened with Blue from another screen: a second way out, to every other section (discussion #36).
+    if (home) {
+      var all = U.el('div', 'nav-back' + (zone === 'nav' && navSel === -1 ? ' on' : ''), '≡  ' + T('All settings'));
+      all.addEventListener('click', function () { toAll(); });
+      nav.appendChild(all);
+    }
     nav.appendChild(U.el('div', 'nav-title', pageTitle()));
     if (parts.length > 1) parts.forEach(function (g, i) {
       var n = U.el('div', i === grp ? 'on' : '', g.title || T('Overview'));
@@ -3617,6 +3661,12 @@ var Settings = (function () {
     zone = 'nav'; homeShow(true);
   }
   var cameFrom = '', cameDepth = 0;            // the screen Settings was opened from, and how deep that page was
+  /* Opened with Blue from Movies, Shows or My media (openFrom), the list on the left has two ways out: back to that
+     screen (navSel -2) and All settings (-1).  Otherwise back alone (-1). */
+  function twoWays() { return !!cameFrom && stack.length <= cameDepth; }
+  function backAt() { return twoWays() ? -2 : -1; }
+  // From there to the Settings home, with every section.
+  function toAll() { cameFrom = ''; stack.length = 0; zone = 'nav'; navSel = -1; homeShow(true); }
   // Settings opened on a section from another screen (its Blue button): Back from that section goes back there.
   function openFrom(id) {
     var from = Views.tab;
@@ -3727,6 +3777,8 @@ var Settings = (function () {
     if (k === 'action') return it && it.go ? T('OK goes there.') : T('OK opens it.');
     return '';
   }
+  /* Writes the Settings rows' changing parts (value, check, sub-line) without building them again, so a move doesn't
+     lay the page out again. */
   function rows() {
     rowEls.forEach(function (e, i) {
       var it = items[i];
@@ -3816,6 +3868,8 @@ var Settings = (function () {
       { label: 'To the bottom', action: function () { it.move(1000); } }
     ], null, { sub: it.label });
   }
+  /* Remote buttons in Settings: the home's sections, a page's rows, moving a row, the nav on the left, and Hold OK
+     where a row has more. */
   function keys(a) {
     // Hold OK on a row that can be moved (a group in Manage groups, a quick menu button): where to.
     if (a === 'hold' && !onHome && zone === 'body' && items[sel] && items[sel].move) { moveMenu(items[sel]); return true; }
@@ -3824,8 +3878,9 @@ var Settings = (function () {
     if (onHome) return homeKeys(a);
     if (zone === 'nav') {
       var many = parts.length > 1;
-      if (a === 'up') { if (navSel >= 0) { navSel--; if (navSel >= 0) { openGroup(navSel); build(); } else paint(); } else Views.tabBar(function () { UI.setHandler(keys); paint(); }); }
-      else if (a === 'down') { if (navSel < 0 && many) { openGroup(0); build(); } else if (navSel < 0) { zone = 'body'; paint(); } else if (navSel < parts.length - 1) { openGroup(navSel + 1); build(); } }
+      if (a === 'up') { if (navSel >= 0) { navSel--; if (navSel >= 0) { openGroup(navSel); build(); } else paint(); } else if (navSel > backAt()) { navSel--; paint(); } else Views.tabBar(function () { UI.setHandler(keys); paint(); }); }
+      else if (a === 'down') { if (navSel < -1) { navSel++; paint(); } else if (navSel < 0 && many) { openGroup(0); build(); } else if (navSel < 0) { zone = 'body'; paint(); } else if (navSel < parts.length - 1) { openGroup(navSel + 1); build(); } }
+      else if (a === 'ok' && navSel === -1 && twoWays()) toAll();
       else if (a === 'ok' && navSel < 0) navBack();
       else if (a === 'right' || a === 'ok') { zone = 'body'; paint(); if (sec < 0 && !findQ) askFind(); }      // pages of facts only scroll
       else if (a === 'left' || a === 'back') navBack();
@@ -3846,10 +3901,10 @@ var Settings = (function () {
     }
     else if (a === 'chup') { for (var j = 0; j < 8; j++) keys('up'); }
     else if (a === 'chdown') { for (var k = 0; k < 8; k++) keys('down'); }
-    else if (a === 'left') { if (it && it.cycle) turn(it, -1); else { zone = 'nav'; navSel = parts.length > 1 ? grp : -1; paint(); } }
+    else if (a === 'left') { if (it && it.cycle) turn(it, -1); else { zone = 'nav'; navSel = parts.length > 1 ? grp : backAt(); paint(); } }
     else if (a === 'right') { if (it && it.cycle) turn(it, 1); }
     else if (a === 'ok') { if (it && it.action) it.action(); else if (it && it.cycle) turn(it, 1); }
-    else if (a === 'back') { zone = 'nav'; navSel = parts.length > 1 ? grp : -1; paint(); }
+    else if (a === 'back') { zone = 'nav'; navSel = parts.length > 1 ? grp : backAt(); paint(); }
     return true;
   }
 
@@ -3859,6 +3914,7 @@ var Settings = (function () {
      through (what the phone app sees too), in your language and in English.  Long lists of your own
      things (groups, reminders, sources) are left out: they're not settings. */
   var findQ = '', findIx = null, findAt = 0;
+  // Every Settings row as a list to search (Settings > Find a setting), with the path to each, kept for a minute.
   function findIndex() {
     if (findIx && Date.now() - findAt < 60000) return findIx;
     var out = [];
@@ -3880,6 +3936,7 @@ var Settings = (function () {
     return out;
   }
   function norm1(t) { return ' ' + String(t || '').toLowerCase().replace(/[^0-9a-z\u00c0-\u024f\u0400-\u04ff]+/g, ' ').trim() + ' '; }
+  // Settings > Find a setting: rows that match the words typed, each a way to its page, shortest first.
   function findPage() {
     var out = [action('Search for', findQ ? '' : 'Type a word: buffer, subtitles, clock, DNS…', askFind, function () { return findQ || '…'; })];
     if (!findQ) return out;
@@ -3970,7 +4027,21 @@ var Settings = (function () {
     servers: '<rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M11 7h6M11 17h6"/>',
     server: '<rect x="3" y="4" width="18" height="7" rx="1.5"/><rect x="3" y="13" width="18" height="7" rx="1.5"/><path d="M7 7.5h.01M7 16.5h.01M11 6v3l3-1.5zM11 15v3l3-1.5z"/>'
   };
-  function tileIcon(id) { var i = U.el('i', 'sh-ico ico-' + TILE_ICON[id]); i.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (TILE_SVG[TILE_ICON[id]] || '') + '</svg>'; return i; }
+  /* Each section's own icon colour, the same in every theme (all themes are dark; these light pastels read on each),
+     so a section is found by its colour as well as its name.  Spread round the colour wheel; a few match their meaning
+     (Guide blue, Recording red, Sports amber, System grey).  The tile itself still follows the theme. */
+  var TILE_COLOR = { guide: '#688af2', sports: '#f2bd68', reminders: '#f584b4', playback: '#84dbf5', audio: '#68f2ca', recording: '#f58f84',
+    servers: '#84bdf5', playlists: '#84f599', channels: '#baf268', names: '#f29968', vod: '#c084f5', media: '#f268eb', plex: '#e5f584', jellyfin: '#8d68f2',
+    profiles: '#f5e784', parental: '#f58496', look: '#68f2ee', remote: '#dd84f5', language: '#72f268',
+    connect: '#84f5b6', keys: '#6968f2', backups: '#f268c7', about: '#aab4c8' };
+  // A section's tile icon: its line drawing in the section's colour, on an 18% tint of it (rgba: older TVs' browsers
+  // know no 8-digit hex).
+  function tileIcon(id) {
+    var i = U.el('i', 'sh-ico'), c = TILE_COLOR[id];
+    if (c) { var n = parseInt(c.slice(1), 16); i.style.color = c; i.style.background = 'rgba(' + (n >> 16) + ',' + ((n >> 8) & 255) + ',' + (n & 255) + ',.18)'; }
+    i.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true">' + (TILE_SVG[TILE_ICON[id]] || '') + '</svg>';
+    return i;
+  }
   // One line under a tile: what it's set to now.  Anything that fails says nothing rather than something wrong.
   function tileLine(id) {
     var s = S(), out = '';
@@ -4181,6 +4252,8 @@ var Settings = (function () {
     return { title: title, shown: shown0, trail: trail, list: list };     // shown: the title, a name still marked as one
   }
   function title0(sct) { return title(sct); }
+  /* One Settings row as the phone app and web editor get it: its label, value, kind and what it can do, in the
+     language they asked in. */
   function rowData(it, n) {
     var v = '';
     try { v = it.value ? String(T(it.value() || '')) : ''; } catch (e) {}

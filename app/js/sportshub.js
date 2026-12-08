@@ -83,9 +83,20 @@ var SportsHub = (function () {
     if (svg) s.innerHTML = '<svg viewBox="0 0 32 32" aria-hidden="true">' + svg + '</svg>';
     return s;
   }
+  // A team's colour as CSS, from ESPN's six hex digits; white and near-black ones take their other colour.
+  function teamColor(t) {
+    var ok = function (c) { return /^[0-9a-f]{6}$/i.test(c || '') && !/^(ffffff|000000)$/i.test(c); };
+    var c = ok(t.color) ? t.color : ok(t.alt) ? t.alt : '';
+    return c ? '#' + c : '';
+  }
+  /* One game card on the Sports screen: the teams' colour stripe, logos, names, score or start time, the league and
+     the best channel of yours that has it. */
   function card(g, r, ri, i) {
     var cs = Sports.channels(g), best = cs[0];
     var el = U.el('div', 'sp-card' + (g.state === 'in' ? ' live' : g.state === 'post' ? ' post' : ''));
+    // The two teams' colours along the top edge, half each (ESPN's colours; none for a race or an event).
+    var c0 = g.teams.length === 2 && teamColor(g.teams[0]), c1 = c0 && teamColor(g.teams[1]);
+    if (c0 && c1) { var st = U.el('i', 'sp-stripe'); st.style.background = 'linear-gradient(90deg,' + c0 + ' 50%,' + c1 + ' 50%)'; el.appendChild(st); }
     if (r.id !== 'mine' && mine(g)) el.appendChild(U.el('span', 'sp-mine', T('MY TEAM')));
     // Recording now, or set to record (on any of your channels with it).
     var rr = recOf(g, cs);
@@ -113,6 +124,8 @@ var SportsHub = (function () {
     return el;
   }
 
+  /* Draws the Sports screen's rows of games (live, your teams, each league), keeping the focus on the same game when
+     the rows come again, or on the first until you move. */
   function render(force) {
     if (!built) return;
     var rs = data(), s = signature(rs);
@@ -322,6 +335,7 @@ var SportsHub = (function () {
   }
   // quiet: leaving for the player (nothing to draw behind it).
   function closePage(quiet) { if (gp) clearTimeout(gp.t); gp = null; $('spPage').classList.add('hidden'); $('spPage').innerHTML = ''; if (quiet) return; UI.setHandler(keys); render(true); }
+  // The buttons on a game's page: watch, record, remind, follow each team, and hide or show the score.
   function buttons(g) {
     var cs = g.state === 'post' ? [] : Sports.channels(g), out = [], later = g.state === 'pre' && g.s > Date.now() + 300000;
     if (cs.length) out.push({ label: later ? T('Watch now') : T('Watch'), icon: 'play', run: function () { var gg = gp.g; closePage(true); play(cs[0].c, gg); } });
@@ -345,6 +359,8 @@ var SportsHub = (function () {
   }
   function abIdx(g, ab) { for (var i = 0; i < g.teams.length; i++) if (g.teams[i].abbr === ab) return i; return 9; }
   function hex(c, a) { return /^[0-9a-f]{6}$/i.test(c || '') ? 'rgba(' + parseInt(c.slice(0, 2), 16) + ',' + parseInt(c.slice(2, 4), 16) + ',' + parseInt(c.slice(4, 6), 16) + ',' + a + ')' : 'rgba(40,50,80,' + a + ')'; }
+  /* Draws a game's page (Sports > OK on a game): the score in the teams' colours, the buttons, the box score with
+     each team's leaders, the channels of yours that have it and the standings. */
   function drawPage() {
     if (!gp) return;
     var g = gp.g, el = $('spPage'), hide = Sports.hidden(g), bt = buttons(g), sum = gp.sum;
@@ -503,6 +519,7 @@ var SportsHub = (function () {
     el.style.transform = gp.zone === 'stand' && sb ? 'translateY(' + (-Math.min(sb.offsetTop - 60, Math.max(0, sb.offsetTop + sb.offsetHeight - 980))) + 'px)' : '';
     UI.hints(gp.zone === 'stand' ? [['', '▲  back up', 'up'], ['', 'Back  games', 'back']] : [['', 'OK  select', 'ok'], ['', '◀ ▶  buttons', '']].concat(bt.cs.length ? [['', '▼  channels', '']] : gp.hasStand ? [['', '▼  standings', '']] : [], [['', 'Back  games', 'back']]));
   }
+  // Remote buttons on a game's page: the buttons, the channels below them and the standings.
   function pageKeys(a) {
     if (!gp) return keys(a);
     if (a === 'back') { closePage(); return true; }

@@ -206,6 +206,8 @@ function create(opts) {
     return { app: 'TiviBro', api: API, id: st.id, name: tvName(), version: version(), pairing: !!(pairing && !pairing.paired && pairing.until > Date.now()), setup: setupMode, now: Date.now() };
   }
 
+  /* /v1/pair: pairs a phone with the TV by the code on the TV's screen (with a proof, tries limited), and gives it
+     its keys. */
   function pair(req, res, buf, who) {
     if (limited(who, 20)) return send(res, 429, { error: 'Too many tries.  Wait a minute.', code: 'busy' });
     var j = parse(buf);
@@ -268,11 +270,16 @@ function create(opts) {
     sysAt = Date.now();
     opts.sysinfo(function (s) { sys = s || {}; });
   }
+  /* /v1/info for the phone app: this TV's name, version, addresses, what it is (TV or box) and its remote's buttons,
+     and what TiviBro is doing. */
   function info(p) {
     var a = ips(), app = opts.app ? opts.app() : {}, ed = opts.editor && opts.editor();
     if (Date.now() - sysAt > 5 * 60000) readSys();
     return {
       ok: true, app: 'TiviBro', api: API, id: st.id, name: tvName(), version: version(), setup: setupMode,
+      // An Android TV box or an LG TV: the phone's remote shows the buttons that device's own remote has
+      // (a box's Menu and star instead of the colour buttons).
+      device: BOX ? 'box' : 'tv',
       model: sys && sys.model || '', webos: sys && sys.webos || '',
       mac: a.length ? a[0].mac : '', macs: a.map(function (x) { return x.mac; }).filter(Boolean).concat(sys && sys.macs || []).filter(function (m, i, l) { return l.indexOf(m) === i; }),
       // Every card above, built-in Wi-Fi and Ethernet too (LG's ThinQ app wakes both): a TV on a USB Ethernet
@@ -314,8 +321,10 @@ function create(opts) {
 
 
   /* ---------- remote and Play on TV ---------- */
+  // Running on an Android TV box (Node built for Android, or the box app's drive list), not on an LG TV.
+  var BOX = process.platform === 'android' || !!process.env.TIVIBRO_DRIVES;
   var KEYS = ['ok', 'hold', 'up', 'down', 'left', 'right', 'back', 'chup', 'chdown', 'playpause', 'stop', 'rew', 'ff', 'info', 'red', 'green', 'yellow', 'blue',
-    'num0', 'num1', 'num2', 'num3', 'num4', 'num5', 'num6', 'num7', 'num8', 'num9'];
+    'menu', 'star', 'num0', 'num1', 'num2', 'num3', 'num4', 'num5', 'num6', 'num7', 'num8', 'num9'];
   var ACTIONS = ['home', 'guide', 'search', 'settings', 'live', 'movies', 'shows', 'last', 'fav', 'favorites', 'recents', 'audio', 'picture', 'exit', 'restart', 'reconnect', 'list', 'panel', 'osd', 'menu'];
   var CMD_TTL = 40000, HOLD = 20000;
 
@@ -553,6 +562,8 @@ function create(opts) {
     });
   }
 
+  /* The phone app's routes on the local network (/v1/...): pairing, the remote's keys, status, settings, backups and
+     the rest, each sealed for a paired phone. */
   function lan(req, res) {
     var u = req.url.split('#')[0], pathOnly = u.split('?')[0], who = String(req.socket.remoteAddress || '?').replace(/^::ffff:/, '');
     if (req.method === 'OPTIONS') return send(res, 204, {});
