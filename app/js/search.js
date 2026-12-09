@@ -108,6 +108,10 @@ var Search = (function () {
       row._t = U.el('span', 'tag');
       row.appendChild(row._img); row.appendChild(box); row.appendChild(row._t);
     }
+    // A heading over a part of the results (On now, Channels, ...): never focused (vlist.js steps over it).
+    row.classList.toggle('ghead', !!it.head);
+    if (row._bar) row._bar.style.display = 'none';
+    if (it.head) { row._img.style.visibility = 'hidden'; row._n.textContent = it.head; row._s.textContent = ''; row._t.textContent = it.count || ''; return; }
     if (it.hist) { row._img.style.visibility = 'hidden'; row._n.textContent = it.hist; row._s.textContent = I18n.t('Recent search'); row._t.textContent = ''; return; }
     if (it.v) {
       var v = it.v, img = v.cover || '';
@@ -115,7 +119,8 @@ var Search = (function () {
       if (img && row._img.getAttribute('src') !== img) row._img.src = img;
       row._n.textContent = v.name;
       var rt = Math.round(parseFloat(v.rating) * 10) / 10;
-      row._s.textContent = [v.year, rt > 0 ? '★ ' + rt : '', v.q].filter(Boolean).join('   ');
+      // Its category too, so versions of one film (4K, dubbed, another edition) can be told apart (discussion #36).
+      row._s.textContent = [v.year, rt > 0 ? '★ ' + rt : '', v.q, Vod.catName ? Vod.catName(v, it.vkind) : ''].filter(Boolean).join('   ');
       row._t.textContent = it.vkind === 'series' ? I18n.t('show') : I18n.t('movie');
       return;
     }
@@ -131,6 +136,12 @@ var Search = (function () {
       row._n.textContent = p.t;
       row._s.textContent = U.day(p.s) + ' ' + U.hhmm(p.s) + '   ' + L.name(c) + (it.inDesc ? '   ·   ' + it.inDesc : '');
       row._t.textContent = I18n.t(p.s <= now && p.e > now ? 'on now' : p.e <= now ? 'replay' : hasReminder(c, p) ? 'reminder set' : 'upcoming');
+      // On now: how far along it is, and the minutes left.
+      if (p.s <= now && p.e > now && p.e > p.s) {
+        if (!row._bar) { row._bar = U.el('i', 'sbar'); row._bar.appendChild(U.el('i')); row._s.parentNode.appendChild(row._bar); }
+        row._bar.style.display = ''; row._bar.firstChild.style.width = Math.round(100 * (now - p.s) / (p.e - p.s)) + '%';
+        row._s.textContent += '   ·   ' + I18n.t('{n} min left', { n: Math.max(1, Math.round((p.e - now) / 60000)) });
+      }
     } else {
       row._n.textContent = L.name(c);
       row._s.textContent = L.groupName(c.g);
@@ -144,7 +155,7 @@ var Search = (function () {
     if (!FILTERS.some(function (f) { return f[0] === filter; })) filter = 'all';
     chipBox.innerHTML = '';
     FILTERS.forEach(function (f) {
-      var b = U.el('span', 'schip', I18n.t(f[1])); b.setAttribute('data-f', f[0]);
+      var b = U.el('span', 'schip', I18n.t(f[1])); b.setAttribute('data-f', f[0]); b.appendChild(U.el('small', 'sc'));
       b.addEventListener('click', function () { zone = 'chips'; setFilter(f[0]); paint(); });
       chipBox.appendChild(b);
     });
@@ -210,14 +221,28 @@ var Search = (function () {
     vodTimer = setTimeout(function () {
       if (vodBusy) { vodNext = q; return; }
       vodBusy = true;
+      var key = Vod.searchKey ? Vod.searchKey() : '';
       Vod.findRemote(q).then(function (items) {
         vodBusy = false;
-        remoteVod = { q: q, items: items };
+        remoteVod = { q: q, key: key, items: items };
         if (input.value.trim().toLowerCase() === q) run();
         var next = vodNext; vodNext = null;
         if (next && next !== q && input.value.trim().toLowerCase() === next) askVod(next);
       });
     }, 350);
+  }
+  // The helper's or portal's matches are for these words and for the lists and playlists as they are now (PR #328).
+  function fresh(remote, q) { return remote.q === q && (!Vod.searchKey || remote.key === Vod.searchKey()); }
+  /* The movies and shows a search looks through: the lists loaded here, and what the helper (a TV short of memory)
+     or a big portal's own search found for these words a moment later.  The helper searches only the lists not
+     loaded (Vod.findRemote), so the loaded ones are searched here too: shows opened once stay in Search. */
+  function vodPool(q, lean, portal, remote) {
+    var pool = Vod.allItems();
+    if ((lean || portal) && fresh(remote, q)) {
+      var seen = {}; pool.forEach(function (x) { seen[x.kind + ':' + x.it.id] = 1; });
+      pool = pool.concat(remote.items.filter(function (x) { return !seen[x.kind + ':' + x.it.id]; }));
+    }
+    return pool;
   }
   /* Search as you type: channels, programmes on now and later, movies and shows, each scored by how well it matches,
      the best first. */
@@ -270,16 +295,10 @@ var Search = (function () {
     var kinds = { movie: on('movie') && filter !== 'shows', series: on('series') && filter !== 'movies' };
     if ((filter === 'all' || vodOnly) && (kinds.movie || kinds.series)) {
       var vs = [];
-      // A TV short of memory: the helper's matches (they arrive a moment later), not every title.
+      // A TV short of memory: the helper searches the lists not loaded yet (its matches arrive a moment later).
       var lean = Vod.lean && Vod.lean(), portal = !lean && Vod.portalSearch && Vod.portalSearch();
-      if ((lean || portal) && remoteVod.q !== q) askVod(q);
-      var pool = lean ? (remoteVod.q === q ? remoteVod.items : []) : Vod.allItems();
-      // A big portal: what the portal's own search found (a moment later) too, besides the categories opened.
-      if (portal && remoteVod.q === q) {
-        var seen = {}; pool.forEach(function (x) { seen[x.kind + ':' + x.it.id] = 1; });
-        pool = pool.concat(remoteVod.items.filter(function (x) { return !seen[x.kind + ':' + x.it.id]; }));
-      }
-      pool.forEach(function (x) {
+      if ((lean || portal) && !fresh(remoteVod, q)) askVod(q);
+      vodPool(q, lean, portal, remoteVod).forEach(function (x) {
         if (!kinds[x.kind]) return;
         var t = x.it.name || '', m = quality(t, q, word);
         if (m >= 0) vs.push({ x: x, m: m, len: t.length });
@@ -290,6 +309,8 @@ var Search = (function () {
     }
     cand.sort(function (a, b) { return a.b - b.b || a.t - b.t || a.own - b.own || a.m - b.m || a.sub - b.sub || a.i - b.i; });
     var out = cand.slice(0, 500).map(function (x) { return x.it; });
+    if (filter === 'all') { counts = countOf(out, now); out = grouped(out, now); } else if (countsQ !== q) counts = null;
+    countsQ = q; paintChips();
     var vst = Vod.searchState;
     vl.empty = filter === 'channels' ? 'No channel has that name.' :
       vodOnly ? (vst === 'loading' ? 'Loading your movies and shows…' : vst === 'none' ? 'This provider has no movies or shows.' : filter === 'shows' ? 'No show has that name.' : 'No movie has that name.') :
@@ -297,6 +318,34 @@ var Search = (function () {
     vl.setItems(out, 0);
     if (zone === 'list' && !out.length) { zone = 'chips'; paint(); }
     if (filter !== 'channels' && !vodOnly && on('live')) inDescriptions(q, out);
+  }
+  // Which part of the results an item goes under: on now, a channel, coming up, a movie or show, or a replay.
+  function partOf(it, now) {
+    if (it.v) return 'vod';
+    if (it.p) return it.p.s <= now && it.p.e > now ? 'now' : it.p.s > now ? 'later' : 'replay';
+    return 'channels';
+  }
+  var PART_NAME = { now: 'On now', channels: 'Channels', later: 'Coming up', vod: 'Movies and shows', replay: 'Replays' };
+  var PART_ORDER = ['now', 'channels', 'later', 'vod', 'replay'];
+  // How many results each filter chip has, from an Everything search.
+  var counts = null, countsQ = '';
+  function countOf(out, now) {
+    var n = { all: out.length, now: 0, later: 0, replay: 0, channels: 0, movies: 0, shows: 0 };
+    out.forEach(function (it) { var p = partOf(it, now); if (p === 'vod') n[it.vkind === 'series' ? 'shows' : 'movies']++; else n[p]++; });
+    return n;
+  }
+  /* Everything's results in parts, each under a heading: the parts in the order of their best match (an exact title
+     still comes first), then On now, Channels, Coming up, Movies and shows, Replays; within a part, the order as
+     ranked.  Only when there is more than one part. */
+  function grouped(out, now) {
+    var parts = {}, first = {};
+    out.forEach(function (it, i) { var p = partOf(it, now); if (!parts[p]) { parts[p] = []; first[p] = i; } parts[p].push(it); });
+    var keys = Object.keys(parts);
+    if (keys.length < 2) return out;
+    keys.sort(function (a, b) { return Math.min(first[a], 6) - Math.min(first[b], 6) || PART_ORDER.indexOf(a) - PART_ORDER.indexOf(b); });
+    var res = [];
+    keys.forEach(function (k) { res.push({ head: I18n.t(PART_NAME[k]), count: String(parts[k].length) }); res = res.concat(parts[k]); });
+    return res;
   }
   /* Then programmes that have it only in their description (a local station's "NFL Football" says
      "Minnesota Vikings at Detroit Lions" there).  Found a moment later, and added after the rest. */
@@ -328,7 +377,10 @@ var Search = (function () {
       var rank = function (x) { return x.on ? 0 : x.p.s > now ? 1 : 2; };
       more.sort(function (a, b) { return rank(a) - rank(b) || (rank(a) === 2 ? b.p.s - a.p.s : a.p.s - b.p.s); });
       var keep = vl.sel;
-      vl.setItems(shown.concat(more.slice(0, 150).map(function (x) { return { c: x.c, p: x.p, inDesc: snippet(x.d, q) }; })), Math.max(0, keep));
+      var found = more.slice(0, 150).map(function (x) { return { c: x.c, p: x.p, inDesc: snippet(x.d, q) }; });
+      // Under their own heading when the results are in parts.
+      if (shown.some(function (it) { return it.head; })) found.unshift({ head: I18n.t('In the description'), count: String(found.length) });
+      vl.setItems(shown.concat(found), Math.max(0, keep));
       if (zone === 'chips' && !shown.length) paint();
     });
   }
@@ -350,7 +402,7 @@ var Search = (function () {
     ]);
   }
   function remember(q) {
-    if (!q) return;
+    if (!q || (Store.incognito && Store.incognito())) return;
     var h = (Store.settings.searchHistory || []).filter(function (x) { return x !== q; });
     h.unshift(q);
     Store.settings.searchHistory = h.slice(0, 10);
@@ -383,7 +435,8 @@ var Search = (function () {
   function paintChips() {
     if (!chipBox) return;
     Array.prototype.forEach.call(chipBox.children, function (b) {
-      var on = b.getAttribute('data-f') === filter;
+      var on = b.getAttribute('data-f') === filter, n = counts && counts[b.getAttribute('data-f')];
+      b.lastChild.textContent = n ? '  ' + (n > 99 ? '99+' : n) : '';    // how many of each, from the last Everything search
       b.classList.toggle('on', on);
       b.classList.toggle('focus', zone === 'chips' && on);
     });
@@ -475,5 +528,5 @@ var Search = (function () {
   // Text typed on the phone: searches everything for it.
   function query(q) { open(); input.value = String(q || ''); filter = 'all'; paintChips(); run(); zone = vl.items.length ? 'list' : 'input'; paint(); }
 
-  return { open: open, query: query, find: find, matcher: matcher, extra: extra, visible: visible };
+  return { open: open, query: query, find: find, matcher: matcher, extra: extra, visible: visible, _test: { vodPool: vodPool } };
 })();

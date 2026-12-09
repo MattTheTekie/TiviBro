@@ -4,13 +4,65 @@
 
 <!-- Start each headline with where it applies: [All], [LG webOS], [Android TV], [Phone app] or [Website].  The release notes group by it. -->
 
-- **[All] One remote profile is now called Classic**: OK in fullscreen opens the channel list, as before.  Texts on screen no longer name other apps.
-
-## 0.6.0 (alpha 292, 2026-12-08)
+## 0.6.0 (alpha 298, 2026-12-09)
 
 Pre-release: expect rough edges, and keep a backup before installing.
 
-### New in alpha 292
+### New in alpha 298
+
+- **[All] Multiview layouts**: Green picks Side by side, Picture in picture (one channel fills the screen with a small one in the corner), One big with two small, or Four boxes.  In the layouts with a big box, OK on a small one swaps it into the big one with the sound.
+- **[All] A volume for each channel**: Hold OK on a channel > Volume… (or ⋯ > Volume… on a channel in the web editor and the phone app's editor) brings one that's louder than the rest down a few steps, whenever it plays.
+- **[All] Stop playback when nobody is watching**: Settings > Playback asks Still watching? after 2 to 6 hours with no button pressed and stops a minute later, freeing your provider's connection.  Off unless you pick a time.
+- **[All] Incognito**: Settings > Playback turns off remembering what you watch (Recent, the last channel, search history, resume points, watched marks and Trakt) until you turn it off.
+- **[All] Save a catch-up programme to Recordings**: Hold OK on a programme that has been on (a channel with catch-up) > Save to Recordings downloads it and files it like a recording, by its show and the day it was on.
+- **[All] Guide time shown**: Settings > Appearance picks how many hours fit across the guide, 1½ to 4.  Holding ◀ or ▶ in the guide now moves a day at a time after a couple of seconds.
+
+### In alpha 297
+
+- **[All] Faster channel changes with dialogue boost, night mode or even volume** (discussion #330): a live channel starts straight through the audio converter instead of playing first as it is and then starting again converted, and the converter looks at a live stream for 2 seconds before it starts instead of 5.
+- **[All] Movies and shows play from the right playlist** (#323): with a default playlist that has no movies or shows (an M3U list) and another that has them, every title was asked of the default one and played a black screen.
+- **[All] "Every app start" also counts when you come back** (#324): TVs keep TiviBro in the background, so a real start is rare.  Back after half an hour or more, a channel list over an hour old is read again.
+- **[All] Downloads show their speed** (#331): Recordings says how fast each download comes, for example "45% of 2.1 GB, 24.3 Mbps", and the drive gets the file in bigger pieces.
+- **[LG webOS] No error after a channel change on older TVs** (#326): a late statistics report from TiviBro's live TV player no longer throws.
+
+### In alpha 296
+
+- **[All] Ten new themes, five of them light**: Obsidian, Deep Sea, Pine Night, Copper and Gold Night, and Paper, Daylight, Mint, Sand and Lavender, the first light ones.  On a light theme the info bar, quick menu and anything else over the picture stay dark, and channel logos come in colour.
+- **[All] Text stays readable on every theme**: each theme's fainter text and accent colour are kept bright enough against its background, and the polished screens (PIN, first screen, Settings) use the theme's accent.
+- **[All] No flash of the default colours at start**: the screen after the launch logo opens in your theme.
+- **[All] A long side menu scrolls**: with many screens added, the list follows the focus and fades at an edge with more past it.  What's playing at its foot is no longer cut off at the bottom.
+- **[All] Picking subtitles inside a movie sticks**: a film with a forced English track and a full English one, both named English, turned the forced one back on whichever you picked, from the Subtitles menu or Plex's.  On an Android TV box the file's subtitles were also listed twice.
+- **[All] Turning on dialogue boost keeps the language you were hearing**: a movie or Plex title restarted through the audio converter on its first (default) sound track, which could be another language.  It now comes back on the same one.
+- **[All] Update notes read cleanly**: the "is out" and "What's new" boxes show where each change applies as a heading, not between asterisks, and leave out the downloads guide meant for GitHub.
+- **[Website] The stats page adds up every install**: LG TVs and boxes since counting began.
+
+### In alpha 295
+
+- **[All] Multiview fills the screen** (the side menu no longer shows beside it), and a box with no picture yet says so: "Tuning in…", "No picture from this channel" with how to try the next one, or "Add a channel".  No more broken-picture marks in empty boxes.  The hints have key caps, as on the other screens.
+- **[All] The first screen has an icon for each way in**, with the demo playlist second, right after the phone.  The PIN box has a lock over it.
+- **[All] Search results come in parts**: On now, Channels, Coming up, Movies and shows and Replays, each under its heading, best match first.  What's on now shows how far along it is and the minutes left, and the filters show how many each has.
+- **[All] The side menu in parts**: Watch, Library and More, over a dimmed screen, with what's playing at its foot and a note beside Sports (your teams' games live now, or every live game when you follow no team), Recordings (recording now) and Settings (an update is waiting).
+- **[All] The guide shows what's next**: the next two programmes under the summary, a tick at each half hour on the time line, a light ring on the focused programme and an accent edge on the channel playing.
+- **[All] Settings shows a setting's choices beside it**, the one in use ticked, and each page's name has its section's icon.  Rows you can change are cards.
+- **[All] Sports marks Live now with a red dot**, and shows empty cards where the games will be while the first scores load.
+- **[All] The guide's NOW pill stands apart from the selected programme**: an outlined pill on the guide's dark background, so it no longer runs into a highlighted programme in the top row.
+- **[LG webOS] No white flash before the nebula and northern lights screensavers**: the video stays hidden until its first frames have played.
+
+### In alpha 294
+
+- **[Android TV] Ready for 16 KB memory pages**, which Google Play now requires: the Node.js the helper runs on is built for them.
+- **[All] Downloads go one at a time**: Download the rest of this season started every episode at once and the TV answered the remote slowly.  The rest now wait in Recordings and start in turn (discussion #36).
+- **[All] Report a problem offers the update first** when a newer TiviBro is out (the problem may already be fixed), with Report anyway beside it.  It looks for one first when it hasn't in the last hour, so it works with automatic checks off or on a Developer Mode install too (discussion #36).
+- **[All] Search shows each movie's and show's category**, so versions of one title (4K, dubbed, another edition) can be told apart before playing (discussion #36).
+- **[All] Search on a TV short of memory keeps adult titles and the Kids profile's blocked categories out**, as everywhere else: matches found through the helper skipped both filters.  Its matches are also asked again when a list is loaded or let go, or the playlist changes (PR #328).
+- **[All] Search finds shows again after Shows was opened**: on a TV short of memory, opening Shows (or Movies) took that list out of Search, so a show that was there found nothing.  Search now looks through the lists already open as well as the ones the helper searches.
+- **[All] Hide adult channels hides adult movie and show categories too**, and the word list for them is the same as for channels, in several languages: a category like "PELICULAS ADULTO" or one with "hentai" in it was missed (discussion #36).
+
+### In alpha 293
+
+- **[All] One remote profile is now called Classic**: OK in fullscreen opens the channel list, as before.  Texts on screen no longer name other apps.
+
+### In alpha 292
 
 - **[All] The quick menu is back to one row of buttons**, with your recent channels below it, as before alpha 290.  The Playback and Channel rows are gone.
 - **[All] A provider problem is a big notice in the middle of the screen**, with what's wrong in plain words, for 20 seconds (it was one small line at the bottom).

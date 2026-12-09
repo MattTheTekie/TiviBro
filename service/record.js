@@ -159,7 +159,7 @@ function lengthOf(r) {
 function pub(r) {
   return { id: r.id, title: r.title, channel: r.channel, start: r.start, end: r.end, status: r.status, bytes: r.bytes || 0, parts: (r.parts || []).length,
     kind: r.kind || '', error: r.error || '', drive: r.driveName || '', startedAt: r.startedAt || 0, gaps: r.gaps || 0, dur: lengthOf(r), endedAt: r.endedAt || 0, logo: r.logo || '', key: r.key || '', desc: r.desc || '', ep: r.ep || '', meta: r.meta || null,
-    rule: r.rule || '', epk: r.epk || '', dl: r.dl ? r.dlKind || 'movie' : '', total: r.total || 0,
+    rule: r.rule || '', epk: r.epk || '', dl: r.dl ? r.dlKind || 'movie' : '', total: r.total || 0, rate: r.dl && r.status === 'recording' && run[r.id] ? r.rate || 0 : 0, waiting: !!(r.dl && r.status === 'recording' && !run[r.id]),
     where: isDav(r) ? 'share' : r.parts && r.parts.length ? 'usb' : '', net: isDav(r) && /^smb:/.test(String(r.davAddr || '')) ? 'smb' : '', conv: r.conv ? { running: !!r.conv.running, pct: r.conv.pct || 0, done: r.conv.done || '', error: r.conv.error || '' } : null, folder: r.parts && r.parts[0] ? path.dirname(r.parts[0]).split(FOLDER).pop().replace(/^\//, '') : '' };
 }
 /* The drive's room (df, in the background: storage.js dfOf): free and total MB, -1 until df has answered.  Never
@@ -390,6 +390,7 @@ function finish(r) {
   if (!r.bytes && !r.error) r.error = 'nothing arrived from the provider';
   note('info', 'recording ' + r.status, { title: r.title, mb: Math.round((r.bytes || 0) / 1048576), gaps: r.gaps || 0 });
   save(); tidy(r); keepOnly(r);
+  if (r.dl) setTimeout(dlNext, 0);                 // the next waiting download starts
 }
 function fail(r, why) {
   if (r.dl) return dlFail(r, why);
@@ -445,7 +446,7 @@ function epOf(r) { var m = /S(\d{1,3})\s*E(\d{1,4})/i.exec(r.ep || ''); return m
 function isMovie(r) { if (r.dlKind) return r.dlKind === 'movie'; var m = metaOf(r); return !!m && !r.ep && !/show|season|episode|tv/i.test(m.kind || ''); }   // a download says what it is
 function pad2(x) { return (x < 10 ? '0' : '') + x; }
 function libPlace(r) {
-  var m = metaOf(r), d = new Date(r.startedAt || r.start || Date.now());
+  var m = metaOf(r), d = new Date(r.airedAt || r.startedAt || r.start || Date.now());
   var date = d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
   if (isMovie(r)) {
     m = m || { year: r.year };
@@ -733,14 +734,27 @@ function convert(r) {
    comes (recdav.js, recsmb.js).  A Windows share picks up where the share's copy ends; WebDAV can't add to a file,
    so there a dropped connection starts it over. */
 var DL_TRIES = 8, DL_WAIT = +(process.env.TIVIBRO_DL_WAIT_MS || 5000);
+/* One download at a time (discussion #36: a whole season started at once and the TV answered the remote slowly).  The
+   rest wait in the list, oldest first, and start as each one ends (dlNext). */
+var DL_AT_ONCE = +(process.env.TIVIBRO_DL_AT_ONCE || 1);
+function dlActive() { return load().recs.filter(function (r) { return r.dl && r.status === 'recording' && run[r.id]; }).length; }
+// Starts the oldest waiting downloads while fewer than DL_AT_ONCE run.
+function dlNext() {
+  var waiting = load().recs.filter(function (r) { return r.dl && r.status === 'recording' && !run[r.id]; }).sort(function (a, b) { return a.start - b.start; });
+  while (waiting.length && dlActive() < DL_AT_ONCE) beginDl(waiting.shift());
+}
 function addDownload(q) {
   var now = Date.now(), ext = String(q.ext || '').toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 5) || 'mp4';
-  var r = { id: newId(), dl: true, dlKind: q.kind === 'episode' ? 'episode' : 'movie', url: String(q.url), kind: ext, title: String(q.title || 'Download').slice(0, 200),
+  /* kind: 'movie', 'episode', or 'programme' (a catch-up programme saved to Recordings: filed by its channel's show
+     and the time it was on, airedAt, like a recording). */
+  var dk = q.kind === 'episode' || q.kind === 'programme' ? q.kind : 'movie';
+  var r = { id: newId(), dl: true, dlKind: dk, url: String(q.url), kind: ext, title: String(q.title || 'Download').slice(0, 200),
     ep: String(q.ep || '').slice(0, 40), year: /^\d{4}$/.test(String(q.year || '')) ? String(q.year) : '', channel: String(q.from || '').slice(0, 200), desc: String(q.desc || '').slice(0, 1500),
     logo: String(q.logo || '').slice(0, 500), meta: cleanMeta(q.meta), start: now, end: now + 365 * 86400000, status: 'recording', drive: q.drive ? String(q.drive) : '',
     dest: q.dest === 'share' ? 'share' : '', bytes: 0, parts: [] };
+  if (dk === 'programme') { r.airedAt = +q.aired > 0 ? +q.aired : 0; r.key = String(q.key || '').slice(0, 200); }
   load().recs.push(r); save();
-  beginDl(r);
+  dlNext();
   return r;
 }
 function beginDl(r) {
@@ -791,7 +805,8 @@ function dlOut(r, R) {
     return;
   }
   if (!r.parts.length) r.parts = [path.join(R.dir, '.' + r.id + (R.media ? '.part.' + r.kind : '.' + r.kind + '.part'))];
-  R.out = fs.createWriteStream(r.parts[0], { flags: 'a' }); R.partBytes = r.bytes || 0;
+  // A 1 MB buffer: the provider's pieces reach the drive in fewer, bigger writes (a USB stick takes small ones slowly).
+  R.out = fs.createWriteStream(r.parts[0], { flags: 'a', highWaterMark: 1 << 20 }); R.partBytes = r.bytes || 0;
   R.out.on('error', function (e) { fail(r, e.code === 'EFBIG' ? 'the drive is FAT32, which holds files up to 4 GB: format it as exFAT or NTFS' : driveError(e)); });
 }
 /* One request, from the bytes already on the drive.  A server that ignores the Range starts the file over. */
@@ -821,6 +836,7 @@ function dlFrom(r, R) {
     res.on('data', function (c) {
       if (R.stopped || my !== R.att) return;
       r.bytes += c.length;
+      dlRate(r, R);
       if (!R.out.write(c)) { res.pause(); (R.out.drain ? R.out.drain.bind(R.out) : R.out.once.bind(R.out, 'drain'))(function () { res.resume(); }); }
     });
     var cut = false;
@@ -837,6 +853,16 @@ function dlFrom(r, R) {
     });
     res.on('error', function (e2) { again(e2.message); });
   }, null, from > 0 ? { Range: 'bytes=' + from + '-' } : null);
+}
+/* How fast it comes (issue #331, "very slow downloads": the provider, the network or the drive?): bytes a second over
+   the last 5 seconds or more, in r.rate for the Recordings screen and noted in the log once a minute. */
+function dlRate(r, R) {
+  var now = Date.now();
+  if (!R.rateAt) { R.rateAt = now; R.rateBytes = r.bytes; return; }
+  if (now - R.rateAt < 5000) return;
+  r.rate = Math.round((r.bytes - R.rateBytes) * 1000 / (now - R.rateAt));
+  R.rateAt = now; R.rateBytes = r.bytes;
+  if (!R.rateSaid || now - R.rateSaid > 60000) { R.rateSaid = now; note('info', 'download speed', { title: r.title, kbps: Math.round(r.rate * 8 / 1000), mb: Math.round(r.bytes / 1048576) }); }
 }
 function dlRetry(r, R, why) {
   if (R.stopped) return;
@@ -872,6 +898,7 @@ function dlFail(r, why) {
   dlDrop(r);
   r.status = 'failed'; r.error = why; r.endedAt = Date.now(); save();
   note('warn', 'download failed', { title: r.title, e: why });
+  setTimeout(dlNext, 0);
 }
 // Its request and upload stopped, its files deleted (on the drive or the share).
 function dlDrop(r) {
@@ -889,6 +916,7 @@ function dlCancel(r) {
   dlDrop(r);
   r.status = 'cancelled'; r.endedAt = Date.now(); save();
   note('info', 'download cancelled', { title: r.title });
+  setTimeout(dlNext, 0);
 }
 
 /* ---------- formatting a USB drive (Settings > Recording > Format a USB drive) ----------
@@ -1013,8 +1041,9 @@ function tick() {
     if (r.status === 'scheduled' && r.start <= now && r.end > now) begin(r);
     else if (r.status === 'scheduled' && r.end <= now) { r.status = 'missed'; r.error = 'TiviBro\'s helper wasn\'t running at that time'; save(); }
     else if (r.status === 'recording' && r.end <= now && !r.dl) finish(r);
-    else if (r.status === 'recording' && !run[r.id]) (r.dl ? beginDl : begin)(r);
+    else if (r.status === 'recording' && !run[r.id] && !r.dl) begin(r);
   });
+  dlNext();
 }
 function start(opts) {
   logf = opts && opts.log || logf;

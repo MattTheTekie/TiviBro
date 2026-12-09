@@ -761,7 +761,7 @@ var Player = (function () {
     function loadNative(resolved) {
       if (onBox) return BoxVideo.attach(video, conv ? play : resolved, { ua: ua, live: !!cur.live, tracks: tracks, unplayable: conv ? null : boxSound,
         start: cur.tshift && cur.tsFrom >= 0 ? cur.tsFrom : 0,           // live pause's buffer: where it was left
-        fx: window.Dialog && !(conv && conv.fx) ? Dialog.fx() : null, lang: Store.settings.audioLang || '', box: boxOpts() });
+        fx: window.Dialog && !(conv && conv.fx) ? Dialog.fx() : null, lang: Store.settings.audioLang || '', box: boxOpts(), fileSubs: !!reader });
       video.src = conv ? play : resolved; video.load();
     }
     // Resolve the provider entry URL once. Both playback and subtitle ranges use
@@ -887,6 +887,7 @@ var Player = (function () {
 
   function state(s, msg) {
     if (s === 'playing' || s === 'error' || s === 'idle' || s === 'ended') releaseFrame();
+    if (s === 'playing') applyVolume();      // the channel's own volume, once its video (or the box's player) plays
     if (st) st.state = s; if (lastStats) lastStats.state = s;
     // A channel whose details never came (the TV's player): dialogue boost once it plays.
     if (s === 'playing') liveBoost(token);
@@ -911,6 +912,15 @@ var Player = (function () {
     if (cur.live && !cur.timeshift && Net.busy) {
       if (conv) { Log.warn('player', 'The network helper is busy: this channel plays without its sound converted'); cur.conv = conv = null; cur.convTried = true; }
       if (kind !== 'native' && !ownHelper(url)) { Log.info('player', 'The network helper is busy: the TV\'s player plays this channel directly'); kind = 'native'; }
+    }
+    /* Dialogue boost (or night mode, even volume) on a live channel: straight through the converter when it's known
+       to be ready, not first as it is and then again converted, which made every zap wait for two starts
+       (ValoniMahoni on PR #329).  A provider whose channels the converter couldn't read this way (an HLS-only portal
+       refusing the TS address, issue #228) goes the old way: as it is first, its address learnt from the stream. */
+    if (!conv && cur.live && !cur.timeshift && !cur.convTried && kind !== 'dash' && !(cur.ch && cur.ch.drm) && !Net.busy && !(memSafe() && convStalled()) &&
+        window.Convert && Convert.boostNow && Convert.on() && dialogFx() && !boostDirectNo[hostOf(cur.origUrl || url)]) {
+      var bn = Convert.boostNow(/^[^?#]*\.m3u8/i.test(url) ? url : (cur.origUrl || url));
+      if (bn) { cur.convTried = true; cur.boostDirect = true; useConv(bn.conv, bn.notice); conv = cur.conv; }
     }
     /* The converter's key goes with the helper that made it.  One webOS started again cleared it (convert.js), and the
        channel started again with no key: the helper answered 403 to every try until another channel was picked
@@ -1923,7 +1933,7 @@ var Player = (function () {
       teardown(); st = null;
       state('loading');
       // A far server that ran dry before (spoolFar): through the helper from the start this time.
-      Convert.plan({ url: cur.url, media: cur.media, title: (cur.meta && cur.meta.title) || '', container: item.ext || item.container_extension || '', sync: syncing(), boost: dialogFx(), spool: !!(cur.meta && cur.meta.farServer && spooled[hostOf(cur.url)]) })
+      Convert.plan({ url: cur.url, media: cur.media, title: (cur.meta && cur.meta.title) || '', container: item.ext || item.container_extension || '', sync: syncing(), boost: dialogFx(), spool: !!(cur.meta && cur.meta.farServer && spooled[hostOf(cur.url)]), prefer: (cur.opts && cur.opts.audioPrefer) || null })
         .then(function (r) { applyPlan(r, my); }, function () { if (my === token) start(my); });
       return;
     }
@@ -2174,6 +2184,8 @@ var Player = (function () {
       return;
     }
     Log.warn('player', 'Converted sound did not start (' + why + '); playing the movie as it is');
+    // A live channel tried straight through the converter: its provider goes the old way from now on (boostDirectNo).
+    if (cur.live && cur.boostDirect) { boostDirectNo[hostOf(cur.origUrl || cur.url)] = true; cur.boostDirect = false; cur.conv = null; cur.convNotice = ''; cur.convTried = false; return start(my); }
     if (!conv.played && conv.t && !cur.startAt) cur.startAt = conv.t;
     cur.conv = null; cur.convNotice = ''; cur.noSound = Caps.unplayable(conv.codec, conv.channels, null, conv.rate) || '';
     if (cur.live) cur.convTried = true;
@@ -2206,6 +2218,8 @@ var Player = (function () {
      channels it stopped answering a minute or so after each live conversion started, for good).  Once that is seen,
      live channels play as they are on this TV for a week; movies still convert.  Kept in the settings by time. */
   var STALL_DAYS = 7, stallSaid = false;
+  // Providers whose live channels the converter couldn't read from the start (player.js start, convFailed): host -> true.
+  var boostDirectNo = {};
   function convStalled() {
     var at = +(Store.settings && Store.settings.liveConvStall) || 0;
     return at > 0 && Date.now() - at < STALL_DAYS * 86400000;
@@ -2267,6 +2281,23 @@ var Player = (function () {
   /* The player chosen for one channel: 'native' (the TV's own) or 'mse' (TiviBro's), '' to follow Settings > Playback >
      Player.  Kept with the playlist's edits like a channel's stream format, so a backup and the web editor carry it. */
   function channelEngine(ch) { var m = ch && Store.edits.engineFor; return m && (m[ch.k] === 'native' || m[ch.k] === 'mse') ? m[ch.k] : ''; }
+  /* A channel's own volume (Hold OK > Volume…): Store.edits.volumeFor[key] in dB, 0 to -12.  The page can only make its
+     video quieter than the TV's own level, never louder, so a channel louder than the rest is brought down to them. */
+  var VOLUMES = [0, -3, -6, -9, -12];
+  function channelVolume(ch) { var m = ch && Store.edits.volumeFor, v = m ? +m[ch.k] || 0 : 0; return VOLUMES.indexOf(v) >= 0 ? v : 0; }
+  function setChannelVolume(ch, db) {
+    if (!ch) return;
+    var m = Store.edits.volumeFor || (Store.edits.volumeFor = {});
+    if (db < 0 && VOLUMES.indexOf(db) >= 0) m[ch.k] = db; else delete m[ch.k];
+    Store.saveEdits();
+    if (cur && cur.ch && cur.ch.k === ch.k) applyVolume();
+  }
+  // The playing channel's volume on its video (or the box's player); movies and everything else at full.
+  function applyVolume() {
+    var db = cur && cur.live && cur.ch ? channelVolume(cur.ch) : 0, g = Math.round(Math.pow(10, db / 20) * 1000) / 1000;
+    try { if (video && video.volume !== g) video.volume = g; } catch (e) {}
+    if (boxOn() && typeof Platform !== 'undefined' && Platform.box && Platform.box.volume) Platform.box.volume(g);
+  }
   function setChannelEngine(ch, v) {
     if (!ch) return;
     var m = Store.edits.engineFor || (Store.edits.engineFor = {});
@@ -2471,6 +2502,9 @@ var Player = (function () {
     var o = {}, k;
     for (k in cur.opts) o[k] = cur.opts[k];
     o.startAt = Math.max(0.1, position());
+    // The sound track playing now comes back after the restart (convert.js keepTrack), not the file's default one.
+    var now = (eng && eng.audio ? eng.audio() : []).filter(function (t) { return t.on; })[0];
+    if (now) o.audioPrefer = { lang: now.lang || '', i: now.id };
     play(cur.ch, o);
   }
 
@@ -2526,7 +2560,7 @@ var Player = (function () {
     setQuality: function (i) { if (eng && eng.setLevel) eng.setLevel(i); },
     setRate: function (r) { if (video) video.playbackRate = r; },
     get rate() { return video ? video.playbackRate : 1; },
-    streamFormat: streamFormat, setStreamFormat: setStreamFormat, canSwitchFormat: canSwitchFormat, channelEngine: channelEngine, setChannelEngine: setChannelEngine,
+    streamFormat: streamFormat, setStreamFormat: setStreamFormat, canSwitchFormat: canSwitchFormat, channelEngine: channelEngine, channelVolume: channelVolume, setChannelVolume: setChannelVolume, VOLUMES: VOLUMES, setChannelEngine: setChannelEngine,
     displayFor: displayFor, setAspect: setAspect, aspectName: aspectName, filmShape: filmShape, wideBy: wideBy, aspectFit: aspectFit, aspectLooks: aspectLooks, ASPECTS: ASPECTS, ASPECT_NAMES: ASPECT_NAMES,
     setAudio: function (i) {
       if (!eng || !eng.setAudio) return;

@@ -7,12 +7,16 @@
    the helper and the layout could do four).
 
    Keys: ◀ ▶ ▲ ▼ move between boxes, OK gives that box the sound (or picks a channel for an empty box: your groups,
-   then their channels, as in the guide), Red changes the box's channel, CH + and CH − step it along its group, Yellow takes it out, Green goes from two
-   boxes to four (a 2x2 grid, the others lighter) and back, and Blue, Play, Back or OK on the box with sound go
+   then their channels, as in the guide), Red changes the box's channel, CH + and CH − step it along its group, Yellow takes it out, Green picks the
+   layout (side by side, picture in picture, one big with two small, or four in a grid), and Blue, Play, Back or OK on the box with sound go
    fullscreen on that channel.  Hold OK (or Info) lists all of these, for remotes without colour buttons.  Multiview in the quick menu comes back to the same channels. */
 var Multiview = (function () {
   var T = function (s, v) { return typeof I18n !== 'undefined' ? I18n.t(s, v) : s; };
-  var last = [], open = false, boxes = [], sel = 0, main = -1, root = null, key = '', layout = 2, statT = 0;
+  var last = [], open = false, boxes = [], sel = 0, main = -1, root = null, key = '', layout = 2, shape = 'two', statT = 0;
+  /* The layouts (Green): how many boxes each has.  In the ones with a big box (BIG), the box with sound is always the
+     big one: OK on a small box swaps its channel into the big one. */
+  var SHAPES = { two: 2, pip: 2, focus: 3, four: 4 }, SHAPE_ORDER = ['two', 'pip', 'focus', 'four'], BIG = { pip: 1, focus: 1 };
+  function shapeName(sh) { return { two: T('Side by side'), pip: T('Picture in picture'), focus: T('One big, two small'), four: T('Four boxes') }[sh] || sh; }
   // On a box: the box whose sound plays when it isn't the main video's (-1: the main video's own; see hear).
   var heard = -1;
   function soundBox() { return heard >= 0 ? heard : main; }
@@ -22,10 +26,18 @@ var Multiview = (function () {
   function can() { return !!base() && typeof Convert !== 'undefined'; }
   function stage() { return document.getElementById('stage'); }
 
-  // Where each box goes: two side by side, three or four in a 2x2 grid (16:9 boxes, the screen's 1920x1080).
-  function rects(n) {
-    var W = 1920, H = 1080, out = [];
-    if (n <= 2) {
+  /* Where each box goes (the screen's 1920x1080, 16:9 boxes): two side by side; picture in picture (the first box
+     fills the screen, the second in the bottom right corner over it); one big on the left with two small stacked on
+     the right; four in a 2x2 grid. */
+  function rects(sh) {
+    var W = 1920, H = 1080, out = [], n = SHAPES[sh] || 2;
+    if (sh === 'pip') {
+      var pw = 560, ph = 315;
+      out.push([0, 0, W, H], [W - 48 - pw, H - HINTS - 24 - ph, pw, ph]);
+    } else if (sh === 'focus') {
+      var bw = 1440, bh = 810, sw = W - GAP * 3 - bw, sh2 = Math.round(sw * 9 / 16);
+      out.push([GAP, TOP + GAP, bw, bh], [GAP * 2 + bw, TOP + GAP, sw, sh2], [GAP * 2 + bw, TOP + GAP * 2 + sh2, sw, sh2]);
+    } else if (n <= 2) {
       var w = (W - GAP * 3) / 2, h = Math.round(w * 9 / 16), y = Math.round((H - h) / 2);
       out.push([GAP, y, w, h], [GAP * 2 + w, y, w, h]);
     } else {
@@ -49,23 +61,26 @@ var Multiview = (function () {
   // Builds the Multiview screen: its title and a box for each place in the layout.
   function build() {
     if (root) root.remove();
-    root = U.el('div', 'mv'); root.id = 'mv';
+    root = U.el('div', 'mv mv-' + shape); root.id = 'mv';
     var title = U.el('div', 'mv-title', T('Multiview'));
     root.appendChild(title);
-    var rs = rects(layout);
+    var rs = rects(shape);
     boxes.forEach(function (b, i) {
       var r = rs[i], el = U.el('div', 'mv-box');
       el.style.left = r[0] + 'px'; el.style.top = r[1] + 'px'; el.style.width = r[2] + 'px'; el.style.height = r[3] + 'px';
       b.el = el; b.r = r;
+      // The middle of a box with no picture yet: "Tuning in…", "No picture from this channel" or "Add a channel".
+      var mid = U.el('div', 'mv-mid'); mid.appendChild(U.el('b')); mid.appendChild(U.el('small')); el.appendChild(mid); b.mid = mid;
       var label = U.el('div', 'mv-label'); label.setAttribute('data-raw', ''); el.appendChild(label); b.label = label;
       root.appendChild(el);
     });
     var hints = U.el('div', 'mv-hints');
-    // Green's words as two literal calls, so both are found and translated.
-    var green = layout > 2 ? T('Two boxes') : T('Four boxes');
-    [['', T('OK  sound from this box')], ['', T('CH +/−  next channel')], ['red', T('Change channel')], ['green', green], ['yellow', T('Take it out')], ['blue', T('Fullscreen')], ['', T('Hold OK  more')]].forEach(function (h) {
+    [['', T('OK  sound from this box')], ['', T('CH +/−  next channel')], ['red', T('Change channel')], ['green', T('Layout')], ['yellow', T('Take it out')], ['blue', T('Fullscreen')], ['', T('Hold OK  more')]].forEach(function (h) {
       if (!h || (h[0] && typeof Keymap !== 'undefined' && Keymap.colors && !Keymap.colors())) return;    // no colour buttons: Hold OK has them
-      var sp = U.el('span', h[0] ? 'mv-k ' + h[0] : 'mv-k', h[1]); hints.appendChild(sp);
+      // The button as a key cap ("OK", "CH +/−") or a colour dot, then what it does, as the other screens' hints.
+      var sp = U.el('span', h[0] ? 'mv-k ' + h[0] : 'mv-k');
+      if (!h[0] && UI.hintBody) UI.hintBody(sp, '', h[1]); else sp.textContent = h[1];
+      hints.appendChild(sp);
     });
     root.appendChild(hints);
     document.body.appendChild(root);
@@ -81,10 +96,11 @@ var Multiview = (function () {
     var tag = b.c && Library.versionTag ? Library.versionTag(b.c) : '';
     var name = b.c ? Library.name(b.c) + (tag ? '  ' + tag : '') : T('Add a channel');
     b.label.textContent = name;
+    midSays(b, !b.c ? 'add' : i === main ? '' : b.img ? b.midKind || '' : 'wait');
     if (i === soundBox()) b.label.insertAdjacentHTML('afterbegin', '<svg class="mv-snd" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none"/></svg>');
     if (b.c && i !== main && !b.img) {
       var vid = boxTile(b);
-      if (vid) { b.el.insertBefore(vid.el, b.label); b.img = vid; if (i === heard) vid.sound(true); return; }
+      if (vid) { b.el.insertBefore(vid.el, b.label); b.img = vid; midSays(b, ''); if (i === heard) vid.sound(true); return; }
       var pic = Pic(tileUrl(b.c, 640), function () {
         if (b.img !== pic) return;
         // Once: the helper may have started again since (a new key), or the channel stopped for a moment.
@@ -93,9 +109,9 @@ var Multiview = (function () {
           Convert.ensureKey(true).then(function (k) { key = k; if (b.img === pic && open) { stopPic(b); paint(b, boxes.indexOf(b)); } });
           return;
         }
-        b.el.classList.add('failed'); b.label.textContent = name + '   ' + T('no picture');
-      });
-      b.el.insertBefore(pic.el, b.label); b.img = pic;
+        b.el.classList.add('failed'); b.label.textContent = name; midSays(b, 'failed');
+      }, function () { if (b.img === pic) midSays(b, ''); });
+      b.el.insertBefore(pic.el, b.mid); b.img = pic; midSays(b, 'wait');
     }
   }
 
@@ -123,7 +139,7 @@ var Multiview = (function () {
     }, 2000);
     return w;
   }
-  function stopPic(b) { if (b.img) { b.img.stop(); b.img = null; } }
+  function stopPic(b) { if (b.img) { b.img.stop(); b.img = null; } b.midKind = ''; }
   // A still of a box's pictures, shown where the video goes until the video plays.
   function hold(b) {
     var img = b.img && !b.img.video && b.img.el;
@@ -143,9 +159,23 @@ var Multiview = (function () {
      even pace (service/multiview.js), since an <img> shows each one the moment it comes.  A worker decoding them
      onto a canvas, paced here instead, took more than a core more on a C2 than the <img> (the TV's own JPEG
      decoding is far cheaper), and left the pictures less even, not more. */
-  function Pic(url, onFail) {
-    var img = new Image(); img.className = 'mv-pic'; img.onerror = onFail; img.src = url;
-    return { el: img, stop: function () { img.onerror = null; img.src = ''; img.remove(); } };
+  /* A box's moving pictures.  Hidden until the first one arrives (onFirst), so a box never shows the browser's
+     broken-picture mark while it waits or when the channel sends nothing. */
+  function Pic(url, onFail, onFirst) {
+    var img = new Image(); img.className = 'mv-pic'; img.style.visibility = 'hidden';
+    img.onerror = onFail;
+    img.onload = function () { img.onload = null; img.style.visibility = ''; if (onFirst) onFirst(); };
+    img.src = url;
+    return { el: img, stop: function () { img.onerror = null; img.onload = null; img.src = ''; img.remove(); } };
+  }
+  /* What the middle of a box says: 'wait' (tuning in, with three dots), 'failed' (no picture, and how to try another
+     channel), 'add' (an empty box) or '' (nothing: the picture is there). */
+  function midSays(b, kind) {
+    b.midKind = kind;
+    if (!b.mid) return;
+    b.mid.className = 'mv-mid' + (kind ? ' ' + kind : '');
+    b.mid.firstChild.textContent = kind === 'wait' ? T('Tuning in…') : kind === 'failed' ? T('No picture from this channel') : kind === 'add' ? T('Add a channel') : '';
+    b.mid.lastChild.textContent = kind === 'failed' ? T('CH + tries the next channel') : kind === 'add' ? T('OK picks one from your list') : '';
   }
 
   function placeStage() {
@@ -374,25 +404,28 @@ var Multiview = (function () {
     regear(before);
   }
 
-  /* Two boxes or four.  Going to four keeps the channels and adds empty boxes; back to two keeps the box with sound and
-     the next channel, and only when no more than two are filled (else it says to take one out first). */
-  function relayout(n) {
-    if (n === layout) return;
-    if (n < layout && filled() > n) { U.toast(T('Take channels out first (Yellow), so two are left'), 5000); return; }
+  /* Another layout (shape).  More boxes keeps the channels and adds empty boxes; fewer keeps the box with sound first
+     and the next channels, and only when no more than that are filled (else it says to take some out first). */
+  function relayout(sh) {
+    var n = SHAPES[sh];
+    if (!n || sh === shape) return;
+    if (n < layout && filled() > n) { U.toast(n === 2 ? T('Take channels out first (Yellow), so two are left') : T('Take channels out first (Yellow), so {n} are left', { n: n }), 5000); return; }
     unhear();
     var before = filled(), keep = boxes.filter(function (b) { return b.c; });
-    // The box with sound first when going down, so it stays the video; the others keep their order.
-    if (n < layout && main >= 0) keep.sort(function (x, y) { return (y === boxes[main]) - (x === boxes[main]); });
+    // The box with sound first when going down (or into a layout with a big box), so it stays the video; the others keep their order.
+    if ((n < layout || BIG[sh]) && main >= 0) keep.sort(function (x, y) { return (y === boxes[main]) - (x === boxes[main]); });
     var had = main >= 0 ? boxes[main] : null;
     boxes.forEach(function (b) { if (b.img) stopPic(b); });
-    var next = n < layout ? keep.slice(0, n) : boxes.slice();
+    var next = n < layout || BIG[sh] ? keep.slice(0, n) : boxes.slice();
     while (next.length < n) next.push({ c: null });
     boxes = next.map(function (b) { return { c: b.c }; });
     main = had ? boxes.findIndex(function (b) { return b.c && b.c.k === had.c.k; }) : -1;
-    layout = n; sel = Math.min(sel, n - 1);
+    layout = n; shape = sh; sel = Math.min(sel, n - 1);
+    // Side by side or picture in picture: the one kept for next time Multiview opens with two channels.
+    if (n === 2) { Store.settings.mvShape = sh; Store.saveSettings(); }
     build(); placeStage();
     UI.setHandler(keys);
-    Log.info('multiview', n + ' boxes');
+    Log.info('multiview', 'Layout: ' + sh + ', ' + n + ' boxes');
     regear(before);
   }
 
@@ -403,21 +436,56 @@ var Multiview = (function () {
     UI.menu(b && b.c ? Library.name(b.c) : T('Multiview'), [
       b && b.c && i !== soundBox() ? { label: T('Sound from this box'), action: function () { makeMain(i); boxes.forEach(paint); } } : null,
       { label: b && b.c ? T('Change channel') : T('Add a channel'), action: function () { pick(i); } },
-      { label: layout > 2 ? T('Two boxes') : T('Four boxes'), action: function () { relayout(layout > 2 ? 2 : 4); } },
+      { label: T('Layout…'), sub: shapeName(shape), action: layoutMenu },
       b && b.c ? { label: T('Take it out'), action: function () { remove(i); } } : null,
       { label: T('Fullscreen'), action: function () { close(true); } }
     ]);
   }
 
+  // The layouts to pick from (Green, or Hold OK > Layout…), the one in use ticked.
+  function layoutMenu() {
+    UI.menu(T('Layout'), SHAPE_ORDER.map(function (sh) {
+      return { label: shapeName(sh), sub: T('{n} boxes', { n: SHAPES[sh] }), current: sh === shape, action: function () { relayout(sh); } };
+    }));
+  }
+  /* The box in a direction from the one selected: the nearest whose middle lies that way, straight lines counting
+     before slanted ones, so the arrows work the same in every layout. */
+  function nearest(dir) {
+    var r = boxes[sel] && boxes[sel].r, best = -1, bd = Infinity;
+    if (!r) return -1;
+    var cx = r[0] + r[2] / 2, cy = r[1] + r[3] / 2, across = dir === 'left' || dir === 'right';
+    boxes.forEach(function (b, i) {
+      if (i === sel || !b.r) return;
+      var dx = b.r[0] + b.r[2] / 2 - cx, dy = b.r[1] + b.r[3] / 2 - cy;
+      if (!(dir === 'left' ? dx < -1 : dir === 'right' ? dx > 1 : dir === 'up' ? dy < -1 : dy > 1)) return;
+      var d = across ? Math.abs(dx) + 2 * Math.abs(dy) : Math.abs(dy) + 2 * Math.abs(dx);
+      if (d < bd) { bd = d; best = i; }
+    });
+    return best;
+  }
+  /* A layout with a big box: the small box's channel goes into the big one (with the sound), and the big one's into
+     the small box, as pictures (or the box's own video) once the main video let go of its connection. */
+  function promote(i) {
+    var b = boxes[i], big = boxes[0];
+    if (!b || !b.c || i === 0) return;
+    unhear();
+    if (!big.c) { var c0 = b.c; stopPic(b); b.c = null; main = -1; setBox(0, c0); sel = 0; boxes.forEach(paint); return; }
+    var c = b.c, g = b.g;
+    b.c = big.c; b.g = big.g; big.c = c; big.g = g;
+    [b, big].forEach(function (x) { stopPic(x); x.retried = false; x.noTile = false; x.tileWrap = false; if (x.el) x.el.classList.remove('failed'); });
+    main = 0; sel = 0;
+    placeStage();
+    Views.startChannel(big.c, true);
+    Log.info('multiview', 'Into the big box: ' + Library.name(big.c));
+    setTimeout(function () { if (open) boxes.forEach(paint); }, 400);
+  }
   function keys(a) {
-    var n = boxes.length, cols = 2, r = Math.floor(sel / cols);
-    if (a === 'left' || a === 'right') { var c2 = (sel % cols) + (a === 'right' ? 1 : -1); if (c2 >= 0 && c2 < cols && r * cols + c2 < n) sel = r * cols + c2; }
-    else if (a === 'up' || a === 'down') { var s2 = sel + (a === 'down' ? cols : -cols); if (s2 >= 0 && s2 < n) sel = s2; }
-    else if (a === 'ok') { if (!boxes[sel].c) pick(sel); else if (sel !== soundBox()) makeMain(sel); else return close(true); }
+    if (a === 'left' || a === 'right' || a === 'up' || a === 'down') { var to = nearest(a); if (to >= 0) sel = to; }
+    else if (a === 'ok') { if (!boxes[sel].c) pick(sel); else if (BIG[shape] && sel !== 0) promote(sel); else if (sel !== soundBox()) makeMain(sel); else return close(true); }
     else if (a === 'chup' || a === 'chdown') { step(sel, a === 'chup' ? 1 : -1); return true; }
     else if (a === 'red') pick(sel);
     else if (a === 'yellow') remove(sel);
-    else if (a === 'green') { relayout(layout > 2 ? 2 : 4); return true; }
+    else if (a === 'green') { layoutMenu(); return true; }
     else if (a === 'hold' || a === 'info' || a === 'menu') { actions(sel); return true; }
     else if (a === 'blue' || a === 'play' || a === 'playpause') return close(true);
     else if (a === 'back') return close(true);
@@ -452,7 +520,9 @@ var Multiview = (function () {
     Convert.ensureKey().then(function (k) {
       key = k; open = true;
       var list = [first].concat((others || []).filter(function (c) { return c && c.k !== first.k; })).slice(0, 4);
-      layout = list.length > 2 ? 4 : 2;
+      // Three or four channels: one big with two small, or four; two: the two-box layout used last.
+      shape = list.length > 3 ? 'four' : list.length > 2 ? 'focus' : SHAPES[Store.settings.mvShape] === 2 ? Store.settings.mvShape : 'two';
+      layout = SHAPES[shape];
       boxes = []; for (var i = 0; i < layout; i++) boxes.push({ c: list[i] || null });
       sel = boxes.length > 1 && !boxes[1].c ? 1 : 0; main = -1; heard = -1;
       document.body.classList.add('mv-open');
@@ -503,8 +573,8 @@ var Multiview = (function () {
     if (!open || !c) return false;
     if (boxes.some(function (b) { return b.c && b.c.k === c.k; })) return true;
     var i = boxes.findIndex(function (b) { return !b.c; });
-    // Both boxes filled: a third channel makes it four boxes.
-    if (i < 0 && layout === 2) { relayout(4); i = boxes.findIndex(function (b) { return !b.c; }); }
+    // Every box filled: one layout up (two boxes: one big with two small; three: four).
+    if (i < 0 && layout < 4) { relayout(layout === 2 ? 'focus' : 'four'); i = boxes.findIndex(function (b) { return !b.c; }); }
     if (i < 0) i = main === 0 ? 1 : 0;
     setBox(i, c);
     return true;

@@ -10,6 +10,8 @@
 <script src="js/platform.js"></script>
 </head>
 <body>
+<!-- The theme from the last start (views.js keepLook), before anything is drawn. -->
+<script>try { var tbLook = JSON.parse(localStorage.getItem('tivibro.look') || 'null'); if (tbLook) { for (var tbK in tbLook.v) document.documentElement.style.setProperty(tbK, tbLook.v[tbK]); if (tbLook.c && tbLook.c.length) document.body.className += ' ' + tbLook.c.join(' '); } } catch (e) {}</script>
 <!-- One persistent <video>.  It is moved between the preview slot and fullscreen
      with a class change only, so switching views never re-creates the decoder. -->
 <div id="stage" class="stage preview">
@@ -22,9 +24,11 @@
 <nav id="sidenav" class="sidenav">
   <div class="brand"><img class="mark" src="img/mark.png" alt=""><span class="lbl">TiviBro</span></div>
   <div class="tabs"></div>
+  <div id="navNow" class="navnow hidden"></div>
 </nav>
 <span id="clock" class="clock"></span>
 <div id="app">
+  <div class="navscrim"></div>   <!-- dims the screen behind the open side menu -->
 
   <!-- LIVE: groups | channels | preview.  With Settings > Appearance > Channels screen layout on "bar" (#viewLive.bar)
        the group column goes and #groupBar over the channels names the group and its neighbours (views.js drawBar). -->

@@ -290,6 +290,12 @@ var Settings = (function () {
     out.push(toggle('Show stream details in the info panel', 'Resolution and which player is in use.', function () { return s.osdMedia !== false; }, function (v) { s.osdMedia = v; save(); }));
     out.push(toggle('Keep the picture while reconnecting', 'When a channel drops for a moment, the last picture stays on screen with a small Reconnecting notice instead of going black.  Not every stream allows it (the TV player draws some itself).', function () { return s.holdFrame !== false; }, function (v) { s.holdFrame = v; save(); }));
     out.push(toggle('Black screen while switching', 'Hides the last picture until the next channel starts.', function () { return !!s.blackSwitch; }, function (v) { s.blackSwitch = v; save(); }));
+    // Nobody watching (views.js idleWatch): after hours without a button press, Still watching?, then it stops.
+    out.push(head('While you watch'));
+    out.push(choice('Stop playback when nobody is watching', 'After this long without a button pressed (the remote or the phone app), TiviBro asks if you\'re still watching and stops a minute later if nobody answers.  It frees your provider\'s connection and spares the screen.  Recordings carry on.',
+      [0, 2, 3, 4, 6], ['Never', '2 hours', '3 hours', '4 hours', '6 hours'], function () { return +s.idleStop || 0; }, function (v) { s.idleStop = v; save(); }));
+    out.push(toggle('Incognito', 'Nothing you watch is remembered while this is on: no Recent channels, last channel, search history, resume points or watched marks, and nothing sent to Trakt.  Plex and Jellyfin may still keep where you stopped on their server.  Turns off only here.',
+      function () { return !!s.incognito; }, function (v) { s.incognito = v; save(); if (Views.incognitoMark) Views.incognitoMark(); U.toast(v ? T('Incognito on: nothing you watch is remembered') : T('Incognito off')); }));
     return out;
   }
 
@@ -2284,6 +2290,9 @@ var Settings = (function () {
       ['preview', 'full'], ['Preview first, then fullscreen', 'Fullscreen right away'], function () { return s.guideOk === 'full' ? 'full' : 'preview'; }, function (v) { s.guideOk = v; save(); }));
     out.push(choice('Guide row size', 'A little taller rows with bigger channel names and titles, for smaller TVs or reading from across the room.  One channel fewer fits at once.', ['m', 'l', 'xl'], ['Normal', 'Bigger', 'Biggest'],
       function () { return s.guideRows || 'm'; }, function (v) { s.guideRows = v; Views.applyLook(); if (window.Guide && Guide.resize) Guide.resize(); save(); }));
+    // How much time across (views.js Guide span): fewer hours give each programme more room for its title.
+    out.push(choice('Guide time shown', 'How many hours fit across the guide.  Fewer give each programme more room for its name; more show further ahead.  Holding ◀ or ▶ moves a day at a time after a couple of seconds.', [1.5, 2, 2.5, 3, 4], ['1½ hours', '2 hours', '2½ hours', '3 hours', '4 hours'],
+      function () { return +s.guideSpan || 2.5; }, function (v) { s.guideSpan = v; save(); if (window.Guide && Guide.resize) Guide.resize(); }));
     out.push(toggle('Two-line programmes', 'Shows each programme\'s time under its title in the grid.', function () { return s.guideLines !== 1; }, function (v) { s.guideLines = v ? 2 : 1; Views.applyLook(); save(); }));
     out.push(toggle('Dim past programmes', '', function () { return s.dimPast; }, function (v) { s.dimPast = v; Views.applyLook(); save(); }));
     out.push(choice('Mark what\'s on now', 'How the guide shows programmes airing right now.', ['line', 'fill', 'color'], ['Line and shade', 'Line, shade and progress bar', 'Coloured cell, shade and bar'], function () { return s.nowStyle === 'fill' || s.nowStyle === 'color' ? s.nowStyle : 'line'; }, function (v) { s.nowStyle = v; Views.applyLook(); save(); }));
@@ -3645,7 +3654,11 @@ var Settings = (function () {
       all.addEventListener('click', function () { toAll(); });
       nav.appendChild(all);
     }
-    nav.appendChild(U.el('div', 'nav-title', pageTitle()));
+    // The page's name with its section's icon in the section's colour, as on the Settings home.
+    var ttl = U.el('div', 'nav-title'), sid = sec >= 0 && SECTIONS[sec] ? SECTIONS[sec][0] : '';
+    if (sid && TILE_ICON[sid]) ttl.appendChild(tileIcon(sid));
+    ttl.appendChild(U.el('span', '', pageTitle()));
+    nav.appendChild(ttl);
     if (parts.length > 1) parts.forEach(function (g, i) {
       var n = U.el('div', i === grp ? 'on' : '', g.title || T('Overview'));
       n.addEventListener('click', function () { openGroup(i); zone = 'body'; build(); });
@@ -3737,13 +3750,21 @@ var Settings = (function () {
     if (!on) { if (h._t !== '') { h.innerHTML = ''; h._t = ''; } return; }
     underNow(h);
     var it = items[rowEls.indexOf(e)], extra = it && it.extra;
-    var key = e._title + '|' + (e._help || '') + '|' + e._how + (extra ? '|' + (it.get ? it.get() : it.value && it.value()) + Logos.status.at : '');
+    // A setting with a few fixed choices lists them in the panel, the one in use ticked.
+    var opts = !extra && it && it.values && it.labels && it.labels.length > 1 && it.labels.length <= 8 ? it : null;
+    var key = e._title + '|' + (e._help || '') + '|' + e._how + (extra ? '|' + (it.get ? it.get() : it.value && it.value()) + Logos.status.at : '') + (opts ? '|' + opts.get() : '');
     if (h._t === key) return;
     h._t = key; h.innerHTML = '';
     h.appendChild(U.el('div', 'sh-k', T('About this')));
     h.appendChild(U.el('b', '', e._title));
     // A row with a preview shows it in place of its long note (the note is under the row's name too): beside the
     // playing channel's picture the panel has room for one or the other.
+    h.classList.toggle('has-opts', !!opts);
+    if (opts) {
+      var ol = U.el('div', 'sh-opts'), cur = opts.get();
+      opts.values.forEach(function (v, i) { ol.appendChild(U.el('div', v === cur ? 'on' : '', T(opts.labels[i]))); });
+      h.appendChild(ol);
+    }
     if (e._help && !extra) h.appendChild(U.el('p', '', e._help));
     if (e._how) h.appendChild(U.el('div', 'sh-how', e._how));
     if (extra) try { h.appendChild(extra()); } catch (x) {}

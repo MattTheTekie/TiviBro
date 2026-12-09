@@ -66,6 +66,9 @@ var Views = (function () {
     report: '<rect x="7" y="8" width="10" height="12" rx="5"/><path d="M9 8a3 3 0 0 1 6 0M12 12v8M3 13h4M17 13h4M4 7l3 2M20 7l-3 2M4 19l3-2M20 19l-3-2"/>',
     settings: '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/>'
   };
+  // The menu's parts, each under its heading (screens not listed are under Watch).
+  var NAV_PART = { onnow: 'watch', sports: 'watch', movies: 'library', shows: 'library', media: 'library', plex: 'library', jellyfin: 'library', recordings: 'library', search: 'more', editor: 'more', settings: 'more', report: 'more' };
+  var NAV_PART_LABEL = { watch: function () { return T('Watch'); }, library: function () { return T('Library'); }, more: function () { return T('More'); } };
   // Movies and Shows appear only when this playlist actually has them (checked in the background).
   function buildTabs() {
     /* The menu open while it is rebuilt (the movie check or My media adding a screen a few seconds after the start):
@@ -99,9 +102,14 @@ var Views = (function () {
       tabs = tabs.filter(function (t) { return Profiles.tabOk(t) && !(Profiles.kids() && (t === 'editor' || t === 'settings' || t === 'report' || t === 'onnow' || t === 'sports' || t === 'recordings')); });
       tabs.unshift('who');
     }
-    var nav = document.querySelector('.tabs');
+    var nav = document.querySelector('.tabs'), sec = '';
     nav.innerHTML = '';
+    // A long menu (many screens added) draws its rows a little shorter, so it still fits the screen.
+    $('sidenav').classList.toggle('dense', tabs.length > 10);
     tabs.forEach(function (t) {
+      // A heading before each part of the menu: Watch, Library, More (a short line while the menu is closed).
+      var part = NAV_PART[t] || 'watch';
+      if (part !== sec) { sec = part; nav.appendChild(U.el('div', 'navsec', NAV_PART_LABEL[part]())); }
       var s = U.el('div', 'tab' + (t === tab ? ' on' : '')); s.setAttribute('data-tab', t);
       if (t === 'who') {
         // The profile in use: its initial in its colour, and its name.
@@ -111,11 +119,13 @@ var Views = (function () {
       } else {
         s.innerHTML = '<svg viewBox="0 0 24 24" class="ico">' + ICONS[t] + '</svg>';
         s.appendChild(U.el('span', 'lbl', T(TAB_LABELS[t])));
+        s.appendChild(U.el('span', 'nbadge'));   // filled by navBadges() when the menu opens
       }
       s.addEventListener('click', function () { closeNav(); if (full) exitFull(true); UI.close(); if (t === 'who') Profiles.choose(); else if (t === 'editor') WebEdit.showJoin(); else if (t === 'report') Diag.openReport(); else switchTab(t); });
       s.addEventListener('mousemove', function () { if (UI.pointer && !document.body.classList.contains('nav-open') && !full) openNavFromPointer(); });
       nav.appendChild(s);
     });
+    setTimeout(navScroll, 0);
     if (navOpen) { var at = was ? tabs.indexOf(was) : -1; tabSel = at >= 0 ? at : Math.min(tabSel, tabs.length - 1); var els = nav.children; if (els[tabSel]) els[tabSel].classList.add('focus'); }
     if (tabs.indexOf(tab) < 0 && tab !== 'live' && ready()) switchTab(home());
   }
@@ -348,6 +358,8 @@ var Views = (function () {
       if (tab === 'guide') Guide.draw();
     });
     setInterval(function () { if (tab === 'live' && !full) chansVL.refresh(); }, 60000);
+    setInterval(idleWatch, 60000);
+    incognitoMark();
     setInterval(heartbeat, 5000);
     setInterval(function () {
       if (!full) return;
@@ -356,6 +368,38 @@ var Views = (function () {
       if (mode === 'catchup' && cu) cuTick();
     }, 1000);
     applyLook();
+  }
+
+  /* Nobody watching (Settings > Playback > Stop playback when nobody is watching, idleStop hours): after that long
+     without a button pressed on the remote or in the phone app (Burnin.last, which both reach), Still watching?, and
+     a minute without an answer stops playback.  Frees the provider's connection and spares the screen; recordings are
+     the helper's and carry on. */
+  var idleAsking = false, IDLE_ANSWER = 60000;
+  function idleWatch() {
+    var h = +Store.settings.idleStop || 0, last = typeof Burnin !== 'undefined' && Burnin.last ? Burnin.last : UI.lastInput;
+    if (!h || idleAsking || !(playing || vod) || Player.state === 'idle' || Player.paused) return;
+    if (Date.now() - Math.max(last || 0, UI.lastInput || 0) < h * 3600e3) return;
+    idleAsking = true;
+    var asked = Date.now(), answered = false;
+    Log.info('player', 'Nobody pressed a button for ' + h + ' h: asking if anyone is still watching');
+    UI.menu(T('Still watching?'), [{ label: T('Keep watching'), current: true, action: function () { answered = true; } }], function () { answered = true; },
+      { sub: T('Playback stops in a minute if nobody answers.') });
+    setTimeout(function () {
+      idleAsking = false;
+      if (answered || (typeof Burnin !== 'undefined' && Burnin.last > asked)) return;
+      UI.close();
+      stopAll();
+      Log.info('player', 'Stopped: nobody was watching');
+      U.toast(T('Stopped after {n} hours with no button pressed.  Pick a channel to watch again.', { n: h }), 20000, { big: true });
+    }, IDLE_ANSWER);
+  }
+  /* Incognito (Settings > Playback): a small mark by the clock while it's on, so nobody forgets it is. */
+  function incognitoMark() {
+    var on = !!(Store.incognito && Store.incognito()), el = document.getElementById('incog');
+    if (!on) { if (el) el.remove(); return; }
+    if (el) return;
+    el = U.el('div', 'incog', T('Incognito')); el.id = 'incog';
+    document.body.appendChild(el);
   }
 
   /* Full themes: every colour from one palette (Settings > Appearance > Theme).  '' is "Your own mix", the
@@ -400,14 +444,29 @@ var Views = (function () {
     crunch:     ['#000000', '#141519', '#23252b', '#3a3d45', '#ffffff', '#a0a0a0', '#757575', '#f47521', '#2abdbb', '#fab818', '#ff4d4d', '#3bc380', '#000000'],
     popcorn:    ['#0d001e', '#170331', '#220845', '#36145f', '#ffffff', '#c4b5e0', '#8c7aad', '#ffff13', '#7408ff', '#ffd21f', '#ff4f7b', '#3ef3a1', '#08000f'],
     // Terminal: green phosphor on black, with a few extras in app.css (body.pal-terminal).
-    terminal:   ['#000000', '#03120a', '#062414', '#0e3a20', '#4dff88', '#2fd16a', '#1d8a46', '#39ff7a', '#00e5ff', '#ffcc33', '#ff4d6d', '#39ff7a', '#000000']
+    terminal:   ['#000000', '#03120a', '#062414', '#0e3a20', '#4dff88', '#2fd16a', '#1d8a46', '#39ff7a', '#00e5ff', '#ffcc33', '#ff4d6d', '#39ff7a', '#000000'],
+    // More darks: each a near-black ground in one hue with one clear focus colour.
+    obsidian:   ['#0b0b10', '#14141c', '#1e1e29', '#2f2f3d', '#f3f2fa', '#b9b6cc', '#85829a', '#a78bfa', '#f0abfc', '#fbbf24', '#f87171', '#4ade80', '#07070b'],
+    deepsea:    ['#06121c', '#0b1c2a', '#12283a', '#1f3d54', '#e8f3fb', '#9cb8cc', '#6d889c', '#ff8a65', '#4dd0e1', '#ffd54f', '#ff5252', '#69f0ae', '#040d15'],
+    pine:       ['#0c1410', '#131e18', '#1b2a22', '#2a4033', '#eaf5ee', '#a3bfae', '#74907f', '#6ee7b7', '#fcd34d', '#fbbf24', '#f87171', '#86efac', '#08100c'],
+    copper:     ['#14100d', '#1e1814', '#2a211b', '#40332a', '#f6eee7', '#c4b1a2', '#918072', '#e8955a', '#7fc8f8', '#f5c26b', '#ef5b5b', '#8bd17c', '#0f0c09'],
+    goldnight:  ['#080c1a', '#0f1526', '#172036', '#26334f', '#edf1fb', '#a7b3cf', '#76829f', '#ffc857', '#7aa2ff', '#ffb347', '#ff6b6b', '#5ee6a8', '#050812'],
+    /* Lights: a pale ground, white cards and dark text.  body.pal-light (applyLook) turns the see-through white
+       shades meant for dark grounds into dark ones and keeps what sits over the video dark. */
+    paper:      ['#f6f4ef', '#ffffff', '#ebe7df', '#d9d3c7', '#1d1a16', '#57504a', '#7a7269', '#2563eb', '#c2410c', '#a16207', '#dc2626', '#15803d', '#ede9e1'],
+    daylight:   ['#f2f4f8', '#ffffff', '#e3e8f0', '#cfd6e2', '#111827', '#4b5563', '#6b7280', '#0d6efd', '#7c3aed', '#b45309', '#dc2626', '#15803d', '#e6eaf1'],
+    mint:       ['#eff7f4', '#ffffff', '#dcefe8', '#c3ded3', '#0f2a22', '#3f5f55', '#62807a', '#0f9d78', '#2563eb', '#b45309', '#d64545', '#15803d', '#e2f0ea'],
+    sand:       ['#f7f1e8', '#fffbf5', '#eee4d6', '#ddcfbc', '#2a2118', '#5e5143', '#837463', '#c2552d', '#0f766e', '#a16207', '#c53030', '#3f7d20', '#efe6d8'],
+    lavender:   ['#f4f2fb', '#ffffff', '#e7e3f5', '#d4cdec', '#1e1838', '#544c73', '#766f93', '#6d28d9', '#db2777', '#b45309', '#dc2626', '#15803d', '#ebe8f7']
   };
   var PALETTE_NAMES = { mono: 'Black and white', tokyo: 'Tokyo Night', dracula: 'Dracula', nord: 'Nord', gruvbox: 'Gruvbox', catppuccin: 'Catppuccin Mocha', solarized: 'Solarized Dark',
     onedark: 'One Dark', rosepine: 'Rosé Pine', everforest: 'Everforest', kanagawa: 'Kanagawa', monokai: 'Monokai',
     graphite: 'Graphite', github: 'GitHub Dark', ayu: 'Ayu Dark', terminal: 'Terminal',
     cinema: 'Cinema', aurora: 'Aurora', synthwave: 'Synthwave', ember: 'Ember', arctic: 'Arctic', steel: 'Steel', crimson: 'Crimson', abyss: 'Abyss (OLED)',
     binge: 'Binge Red', limestream: 'Lime Stream', castle: 'Castle Night', river: 'River Blue', ultra: 'Ultra Blue', tube: 'Tube Red',
-    plumage: 'Plumage', summit: 'Summit', crunch: 'Crunch Orange', popcorn: 'Popcorn' };
+    plumage: 'Plumage', summit: 'Summit', crunch: 'Crunch Orange', popcorn: 'Popcorn',
+    obsidian: 'Obsidian', deepsea: 'Deep Sea', pine: 'Pine Night', copper: 'Copper', goldnight: 'Gold Night',
+    paper: 'Paper (light)', daylight: 'Daylight (light)', mint: 'Mint (light)', sand: 'Sand (light)', lavender: 'Lavender (light)' };
   /* Category colours for a theme: the theme's own colours first (its second accent, warning, live and ok
      colours), then a fixed set; each category gets the one whose hue is furthest from the accent (the focused
      programme's colour) and from those already taken, so no two sit close together. */
@@ -445,7 +504,26 @@ var Views = (function () {
     }
     return out;
   }
-  function palette(id) { var p = PALETTES[id]; if (!p) return null; var o = {}; V.forEach(function (k, i) { o[k] = p[i]; }); return o; }
+  function palette(id) { var p = PALETTES[id]; if (!p) return null; var o = {}; V.forEach(function (k, i) { o[k] = p[i]; }); return legiblePal(o); }
+  // How far apart two colours are to the eye (WCAG contrast ratio, 1 to 21).
+  function contrast(a, b) { var A = U.luminance(a), B = U.luminance(b); return (Math.max(A, B) + 0.05) / (Math.min(A, B) + 0.05); }
+  /* fg moved toward white (or black, on a light ground) in small steps until it reads at least min against every
+     colour in bgs, so a theme's faint text never goes under what a TV across the room needs. */
+  function legible(fg, bgs, min, to) {
+    var c = fg;
+    for (var t = 0.05; t <= 1.001 && bgs.some(function (b) { return contrast(c, b) < min; }); t += 0.05) c = U.mix(fg, to, t);
+    return c;
+  }
+  /* Every theme's text kept readable: the main text at 7:1 on its cards, secondary text at 4.5:1, the faintest
+     (times, counts) at 3.2:1, and the accent as text at 4.5:1 on the ground and the cards. */
+  function legiblePal(p) {
+    var light = U.luminance(p.ink) > 0.5, to = light ? '#000000' : '#ffffff', grounds = [p.ink, p.panel];
+    p.text = legible(p.text, [p.panel, p.raised], 7, to);
+    p.muted = legible(p.muted, [p.panel, p.raised], 4.5, to);
+    p.dim = legible(p.dim, grounds, 3.2, to);
+    p.accentText = legible(light ? (U.luminance(p.accent) > 0.3 ? U.mix(p.accent, '#000000', 0.35) : p.accent) : p.accent, grounds, 4.5, to);
+    return p;
+  }
   /* Applies the look: the theme's colours (or your accent), text size, the background and the other Appearance
      settings, as CSS variables and body classes. */
   function applyLook() {
@@ -456,8 +534,19 @@ var Views = (function () {
     root.setProperty('--accent', acc);
     root.setProperty('--on-accent', on.fg);
     root.setProperty('--on-accent-dim', on.dim);
-    // Accent used as text on the dark background: lift very dark accents so they stay readable.
-    root.setProperty('--accent-text', U.luminance(acc) < 0.12 ? U.mix(acc, '#ffffff', 0.45) : acc);
+    /* A light theme (its ground is pale): body.pal-light in app.css swaps the shades made for dark grounds.  The
+       accent as text: lifted when very dark on a dark ground, deepened when pale on a light one. */
+    var light = !!(pal && U.luminance(pal.ink) > 0.5), wasLight = document.body.classList.contains('pal-light');
+    document.body.classList.toggle('pal-light', light);
+    if (light !== wasLight && chansVL) logosChanged();             // the default logos switch between white and colour
+    // The accent as text over the video or a backdrop (always dark), whatever the theme.
+    var onDark = function (c) { return U.luminance(c) < 0.25 ? U.mix(c, '#ffffff', 0.45) : c; };
+    root.setProperty('--accent-on-dark', onDark(acc));
+    root.setProperty('--accent2-on-dark', onDark(pal ? pal.accent2 : '#33e1ff'));
+    root.setProperty('--accent-text', pal ? pal.accentText : U.luminance(acc) < 0.12 ? U.mix(acc, '#ffffff', 0.45) : acc);
+    // The accent, see-through, behind an icon or a chosen row (older TVs' browsers know no colour-mix()).
+    var am = /^#?([0-9a-f]{6})$/i.exec(acc), an = am ? parseInt(am[1], 16) : 0x5b8cff;
+    root.setProperty('--accent-tint', 'rgba(' + (an >> 16 & 255) + ',' + (an >> 8 & 255) + ',' + (an & 255) + ',.16)');
     // The guide's category colours (movies, sports, news, kids, documentaries) from the theme, apart from its accent.
     kindColours(pal, acc).forEach(function (c, i) {
       root.setProperty('--k-' + 'msncd'.charAt(i), c);
@@ -500,6 +589,18 @@ var Views = (function () {
     var wv = Caps.probe().webos; b.toggle('old-video', !!wv && wv <= 6);
     if (window.Guide && Guide.draw) try { Guide.draw(); } catch (e) {}
     UI.clock();
+    keepLook();
+  }
+  /* The look as it is now (the colour variables and the body's look classes), kept for the next start: index.html
+     puts it back before anything is drawn, so the screen after the launch logo is already in the theme rather than
+     the default blue for a moment. */
+  function keepLook() {
+    try {
+      var st = document.documentElement.style, v = {};
+      for (var i = 0; i < st.length; i++) if (st[i].indexOf('--') === 0) v[st[i]] = st.getPropertyValue(st[i]);
+      var c = document.body.className.split(/\s+/).filter(function (x) { return /^(pal|pal-light|pal-terminal|theme-.+|ts-.|focus-ring|old-video)$/.test(x); });
+      localStorage.setItem('tivibro.look', JSON.stringify({ v: v, c: c }));
+    } catch (e) {}
   }
 
   // Watch time, recents, reminders and the sleep timer share one slow timer.
@@ -835,7 +936,7 @@ var Views = (function () {
       playing = c; mode = 'live'; cu = null; vod = null; lw = false;
       if (Vod.letGo && !preview) Vod.letGo();                // a TV short of memory: big movie and show lists let go first
       playStart = Date.now(); recentDone = false;
-      Store.edits.last = c.k; Store.saveEdits();
+      if (!(Store.incognito && Store.incognito())) { Store.edits.last = c.k; Store.saveEdits(); }
       stage.classList.remove('off');
       if (Store.settings.blackSwitch) stage.classList.add('blank');
       video._subsChoice = false; video._subsWantKey = null; video._subsMemo = null; Subs.forget();           // a new playback: subtitles may turn on by themselves again
@@ -948,7 +1049,7 @@ var Views = (function () {
      Down choose a screen, OK or Right opens it (or returns to the current one), Back goes home.
      onBack restores the screen's own keys. */
   var navOnBack = null;
-  function closeNav() { document.body.classList.remove('nav-open', 'nav-peek'); document.querySelectorAll('.tab').forEach(function (t) { t.classList.remove('focus'); }); }
+  function closeNav() { document.body.classList.remove('nav-open', 'nav-peek'); document.querySelectorAll('.tab').forEach(function (t) { t.classList.remove('focus'); }); navScroll(); }
   /* armExit: opened with Back from the home screen's top level.  Then "Press Back again to exit" shows
      at once, and the next Back on the menu bar closes TiviBro (two presses, like TiviMate). */
   function tabBar(onBack, armExit) {
@@ -956,11 +1057,12 @@ var Views = (function () {
     if (armExit && tab === home() && Store.settings.exitTwice !== false) { armBack(); }
     tabSel = Math.max(0, tabs.indexOf(tab));
     var tabEls = function () { return document.querySelectorAll('.tab'); };
-    var paint = function () { tabEls().forEach(function (t, i) { t.classList.toggle('focus', i === tabSel); }); };
+    var paint = function () { tabEls().forEach(function (t, i) { t.classList.toggle('focus', i === tabSel); }); navScroll(); };
     var hintsEl = $('hints'), before = hintsEl.innerHTML;
     var done = function () { closeNav(); hintsEl.innerHTML = before; };
     document.body.classList.remove('nav-peek');
     document.body.classList.add('nav-open');
+    navBadges(); navNow();
     paint();
     UI.hints([['', '▲ ▼  choose a screen'], ['', 'OK or ▶  open it', 'ok'], ['', 'Back  ' + (tab !== home() ? TAB_LABELS[home()] : 'exit TiviBro'), 'back']]);
     UI.setHandler(function (a) {
@@ -981,6 +1083,67 @@ var Views = (function () {
       }
       return true;
     });
+  }
+
+  /* More screens than the menu has room for (many sources added, a Kids profile's picks, bigger text): the list
+     scrolls so the focused row and a row past it stay in sight, and an edge with more past it fades. */
+  function navScroll() {
+    var box = document.querySelector('.sidenav .tabs'), on = box && (box.querySelector('.tab.focus') || box.querySelector('.tab.on'));
+    if (!box) return;
+    if (on) {
+      var top = on.offsetTop, h = on.offsetHeight, pad = h;
+      if (top - pad < box.scrollTop) box.scrollTop = Math.max(0, top - pad);
+      else if (top + h + pad > box.scrollTop + box.clientHeight) box.scrollTop = top + h + pad - box.clientHeight;
+    }
+    box.classList.toggle('more-up', box.scrollTop > 2);
+    box.classList.toggle('more-down', box.scrollTop + box.clientHeight < box.scrollHeight - 2);
+  }
+  /* The small notes beside a menu row, filled each time the menu opens: games live now on Sports, recordings
+     running on Recordings, and a dot on Settings when a newer TiviBro is waiting. */
+  function navBadges() {
+    var put = function (t, text, kind) {
+      var b = document.querySelector('.tab[data-tab="' + t + '"] .nbadge'); if (!b) return;
+      b.textContent = text || ''; b.className = 'nbadge' + (text || kind === 'dot' ? ' ' + kind : '');
+    };
+    /* Sports: your teams' games live now; only when you follow no team, every live game in your leagues (a whole
+       night of college basketball made "38 live", which said little). */
+    var live = 0, all = 0;
+    try {
+      if (typeof Sports !== 'undefined' && Sports.rows) {
+        var seen = {};
+        Sports.rows().forEach(function (r) {
+          (r.items || []).forEach(function (g) {
+            if (!g || g.state !== 'in' || seen[g.id]) return;
+            seen[g.id] = 1; all++;
+            if (Sports.follows && Sports.follows(g)) live++;
+          });
+        });
+        if (!(typeof Teams !== 'undefined' && Teams.followed && Teams.followed().length)) live = all;
+      }
+    } catch (e) {}
+    put('sports', live ? T('{n} live', { n: live }) : '', 'live');
+    var rec = 0;
+    try { if (typeof Record !== 'undefined' && Record.recs) rec = Record.recs.filter(function (r) { return r.status === 'recording'; }).length; } catch (e) {}
+    put('recordings', rec ? T('REC {n}', { n: rec }) : '', 'rec');
+    var upd = typeof Update !== 'undefined' && Update.state && Update.state.state === 'available';
+    put('settings', '', upd ? 'dot' : '');
+  }
+  /* What's playing, at the foot of the open menu: the channel, what's on it and how far along it is.  Left out
+     when nothing plays, and in a long menu that needs the room. */
+  function navNow() {
+    var el = $('navNow'); if (!el) return;
+    var c = playing, nn = c && mode === 'live' && Parental.blockedOk(c) ? Epg.nowNext(c) : null, p = nn && nn.now;
+    el.innerHTML = '';
+    el.classList.toggle('hidden', !c || $('sidenav').classList.contains('dense'));
+    if (!c) return;
+    el.appendChild(U.el('div', 'nn-k', T('Playing')));
+    el.appendChild(U.el('div', 'nn-ch', RAW(Library.name(c))));
+    if (p) {
+      el.appendChild(U.el('div', 'nn-p', RAW(p.t || '')));
+      var bar = U.el('div', 'nn-bar'), fill = U.el('i');
+      fill.style.width = Math.max(0, Math.min(100, (Date.now() - p.s) / Math.max(1, p.e - p.s) * 100)) + '%';
+      bar.appendChild(fill); el.appendChild(bar);
+    }
   }
 
   // Back to the top of the home screen arms the exit: one more Back closes TiviBro.
@@ -2585,6 +2748,7 @@ var Views = (function () {
       full && chainOthers().length && { tab: 'Channel', label: T('Same game on another channel…'), sub: T('{n} more', { n: chainOthers().length }), action: function () { sameMenu(); } },
       L.versions(c).length ? { tab: 'Channel', label: 'Other versions…', sub: versionsSummary(c), action: function () { versionsMenu(c); } } : { tab: 'Channel', label: 'Link another version…', sub: 'a copy of this channel TiviBro didn\'t find', action: function () { linkVersionMenu(c); } },
       Player.canSwitchFormat(c) && { tab: 'Channel', label: 'Stream format…', sub: FORMAT_NAMES[Player.streamFormat(c)], action: function () { formatMenu(c); } },
+      { tab: 'Channel', label: 'Volume…', sub: volumeSays(Player.channelVolume(c)), action: function () { volumeMenu(c); } },
       !(typeof BoxVideo !== 'undefined' && BoxVideo.on()) && { tab: 'Channel', label: 'Player…', sub: ENGINE_SAYS[Player.channelEngine(c)], action: function () { engineMenu(c); } },
       typeof Multiview !== 'undefined' && { tab: 'Channel', label: 'Watch in Multiview', sub: playing && playing.k !== c.k ? 'with ' + L.name(playing) : 'with other channels', action: function () { var with_ = playing && playing.k !== c.k ? playing : null; if (with_) Multiview.start(with_, [c]); else Multiview.start(c, lastPlayed ? [lastPlayed] : []); } },
       c.arch && { tab: 'Channel', label: 'Watch from start', action: function () { watchFromStart(c); } },
@@ -2648,6 +2812,19 @@ var Views = (function () {
   /* Which player this one channel uses (discussion #60: a channel that stalls on TiviBro's player and plays on the
      TV's own, while the rest keep TiviBro's for audio sync).  Not on a box with its own player, which plays everything. */
   var ENGINE_SAYS = { '': 'automatic', native: 'the TV\'s own player', mse: 'TiviBro\'s player' };
+  /* A channel louder than the rest (Hold OK > Volume…): brought down by a few dB whenever it plays (player.js
+     channelVolume).  Only quieter: the page can't go above the TV's own volume. */
+  // Each step's words, as literal calls so they're found and translated.
+  function volumeSays(db) { return db === -3 ? T('A little quieter') : db === -6 ? T('Quieter') : db === -9 ? T('Much quieter') : db === -12 ? T('Quietest') : T('As loud as the rest'); }
+  function volumeMenu(c) {
+    var on = Player.channelVolume(c);
+    UI.menu('Volume', Player.VOLUMES.map(function (db) {
+      return { label: volumeSays(db), sub: db ? RAW(db + ' dB') : '', current: on === db, action: function () {
+        Player.setChannelVolume(c, db);
+        U.toast(db ? T('{x} is quieter now, whenever it plays', { x: L.name(c) }) : T('{x} plays at the TV\'s volume', { x: L.name(c) }));
+      } };
+    }), null, { sub: T('For a channel louder than the others.  It can only go quieter than the TV\'s volume.') });
+  }
   function engineMenu(c) {
     var on = Player.channelEngine(c);
     function use(v) {
@@ -3014,11 +3191,14 @@ var Views = (function () {
       { label: 'Weight', sub: s.subBold ? 'Bold' : 'Regular', action: function () { UI.menu('Subtitle weight', SUB_WEIGHT.map(function (p) { var on = !!s.subBold === (p[0] === 'bold'); return { label: p[1], sub: on ? 'on' : '', current: on, action: function () { s.subBold = p[0] === 'bold'; applyLook(); Store.saveSettings(); Subs.refresh(); subStyleMenu(); } }; }), subStyleMenu); } }
     ], subtitleMenu);
   }
+  /* A subtitle's name for finding it again on a reconnect or a new engine (embedsubs.js keyOf): its name, language
+     and whether it's forced, since a film's forced English and full English can both be just "English". */
+  function subKey(t) { return (t.label || '') + '|' + (t.language || '') + (t._forced ? '|forced' : ''); }
   /* One subtitle track on (t), or none (null), as the viewer's choice for this playback (Plex's Subtitles uses it
      too, for the tracks inside a file the TV plays as it is). */
   function showText(t) {
     var tr = subtitleTracks();
-    video._subsChoice = true; video._subsRev = (video._subsRev || 0) + 1; video._subsWant = t || null; video._subsWantKey = t ? (t.label || '') + '|' + (t.language || '') : '';
+    video._subsChoice = true; video._subsRev = (video._subsRev || 0) + 1; video._subsWant = t || null; video._subsWantKey = t ? subKey(t) : '';
     tr.forEach(function (x) { x.mode = x === t ? 'showing' : 'disabled'; });
     if (t) Subs.refresh();
     if (mode === 'vod' && vod && Subs.remember) Subs.remember(vod.meta, t || null);
@@ -3027,7 +3207,7 @@ var Views = (function () {
      handler), remembered for the movie or episode.  From the menu here and from the phone app (subsPhone). */
   function pickSubtitle(t, tr) {
     video._subsChoice = true; video._subsRev = (video._subsRev || 0) + 1;
-    video._subsWant = t; video._subsWantKey = t ? (t.label || '') + '|' + (t.language || '') : '';
+    video._subsWant = t; video._subsWantKey = t ? subKey(t) : '';
     tr.forEach(function (x) { x.mode = x === t ? 'showing' : 'disabled'; });
     if (t) Subs.refresh();
     if (mode === 'vod' && vod && Subs.remember) Subs.remember(vod.meta, t);
@@ -3586,7 +3766,7 @@ var Views = (function () {
     endVod: endVod, get vodMeta() { return mode === 'vod' && vod ? vod.meta : null; },
     favToast: favToast, pipUpdate: pipUpdate, pipStop: pipStop, pipNap: pipNap, pipWake: pipWake, pipFull: pipFull, pipRestart: pipRestart, get pipOn() { return pipOn(); },
     init: init, reload: reload, switchTab: switchTab, setZone: setZone, resume: resume, refreshLists: refreshLists,
-    closeNav: closeNav, chanMenu: chanMenu, startChannel: startChannel, soundChanged: soundChanged, goFull: goFull, playCatchup: playCatchup, refreshVodMeta:function(){if(mode==='vod')osd(true);}, playVod: playVod, subtitleTracks: subtitleTracks, showText: showText,
+    closeNav: closeNav, chanMenu: chanMenu, incognitoMark: incognitoMark, _idleWatch: idleWatch, startChannel: startChannel, soundChanged: soundChanged, goFull: goFull, playCatchup: playCatchup, refreshVodMeta:function(){if(mode==='vod')osd(true);}, playVod: playVod, subtitleTracks: subtitleTracks, showText: showText,
     manageVisibility: manageVisibility, canManage: canManage, PALETTES: PALETTES, PALETTE_NAMES: PALETTE_NAMES, palette: palette, kindColours: kindColours, emptyFor: emptyFor, TAB_LABELS: TAB_LABELS, QP_BUTTONS: QP_BUTTONS, qpOrder: qpOrder, movieTrailer: movieTrailer, openReminder: openReminder, playChain: playChain, sameShowing: sameShowing, chainOthers: chainOthers, dueReminder: dueReminder, exitApp: exitApp, armExit: armExit, exitArmed: exitArmed, bankedBack: bankedBack, logoOf: logoOf, ownLogo: ownLogo, keepLogo: keepLogo, logoSrc: logoSrc, warmAround: warmAround, logosChanged: logosChanged, _keptBlob: function () { return keptBlob; }, get logoRev() { return logoRev; }, logoFailed: logoFailed, tabBar: tabBar, firstFilled: firstFilled, groupMenu: groupMenu, catchupList: catchupList, home: home, get mode() { return mode; }, applyLook: applyLook, buildTabs: buildTabs, placePreview: placePreview, stopAll: stopAll,
     filterChanged: filterChanged,
     get group() { return curGroup; }, set group(g) { curGroup = g; },
@@ -3624,8 +3804,12 @@ var Guide = (function () {
 
   /* Guide row size (Settings > Guide): taller rows with bigger text, for smaller TVs and across the room. */
   var ROW_SIZES = { m: 100, l: 112, xl: 124 }, GROUP_ROWS = { m: 70, l: 78, xl: 86 }, built = false;
-  // Builds the guide's rows and sizes them for the screen and the Guide row size setting.
+  // How much time the guide shows across (Settings > Appearance > Guide time shown): 1.5 to 4 hours, 2.5 unless chosen.
+  var SPANS = [1.5, 2, 2.5, 3, 4];
+  function span() { var h = +Store.settings.guideSpan; return SPANS.indexOf(h) >= 0 ? h * 3600e3 : 2.5 * 3600e3; }
+  // Builds the guide's rows and sizes them for the screen and the Guide row size and Guide time shown settings.
   function build() {
+    WIN = span();
     ROW = ROW_SIZES[Store.settings.guideRows] || 100;
     VIS = Math.max(3, Math.floor(body.clientHeight / ROW) || 6);
     PXW = (body.clientWidth || 1808) - CHW;
@@ -4047,7 +4231,7 @@ var Guide = (function () {
     slideFrom = null;
     for (var i = 0; i < rows.length; i++) drawRow(rows[i], top + i);
     moreDown();
-    var tk = t0 + '|' + CHW + '|' + new Date().toDateString() + (ext ? '|s' : '');
+    var tk = t0 + '|' + CHW + '|' + WIN + '|' + new Date().toDateString() + (ext ? '|s' : '');      // WIN: Guide time shown changed
     if (timesKey !== tk) {
       timesKey = tk;
       if (!timesIn) { timesIn = U.el('div', 'gtin'); timesEl.appendChild(timesIn); }
@@ -4230,6 +4414,15 @@ var Guide = (function () {
       gdEl.insertBefore(U.el('span', 'gd-eptitle', se.t), gdEl.firstChild);
     }
     detail.appendChild(gdEl);
+    // On now: the next two after it, so what's coming reads at a glance without moving along the row.
+    if (h.p && h.p.s <= now && h.p.e > now && !h.p.up && !h.p.ended) {
+      var nx = Epg.upcoming(c, 2);
+      if (nx.length) {
+        var nl = U.el('div', 'gd-next'); nl.appendChild(U.el('b', '', T('Next')));
+        nx.forEach(function (q, i) { if (i) nl.appendChild(U.el('span', 'sep', '·')); nl.appendChild(document.createTextNode(U.hhmm(q.s) + '  ' + q.t)); });
+        detail.appendChild(nl);
+      }
+    }
     if (zone === 'grid') detail.appendChild(U.el('div', 'gd-ok', okMeaning(c, h)));
     // A poster at the right: the colour legend moves to its left rather than under it.
     var lgd = $('glegend'); if (lgd) lgd.classList.toggle('beside', detail.classList.contains('has-poster'));
@@ -4434,6 +4627,13 @@ var Guide = (function () {
     draw();
     flashJump(t);
   }
+  // A whole day on, or back (a held Left or Right): the same time that day, where the guide or catch-up has it.
+  var DAY_HOLD = 2500, dayAt = 0;
+  function dayJump(dir) {
+    var was = focusT;
+    jumpTo(focusT + dir * 86400e3);
+    if (Math.abs(focusT - was) < 3600e3) U.toast(dir > 0 ? 'That is as far as the guide goes' : 'The guide goes no further back here');
+  }
   // Rewind and Fast-forward: a screen of the guide at a time.
   function screenJump(dir) {
     var was = focusT, c = list[sel];
@@ -4519,6 +4719,11 @@ var Guide = (function () {
     var pvc = previewing();
     if (pvc && !isPlaying(c)) items.push({ label: T('Watch {x} fullscreen', { x: L.name(pvc) }), sub: T('in the window now'), icon: 'full', action: function () { Views.goFull(); } });
     if (h.p && h.p.e <= now && c.arch) items.push({ label: 'Replay this programme', icon: 'replay', action: function () { Views.playCatchup(c, h.p, 0); } });
+    // A programme that has been on, kept: its catch-up saved to Recordings (record.js saveCatchup).
+    if (h.p && h.p.e <= now && c.arch && typeof Record !== 'undefined' && Record.saveCatchup && Net.active) items.push({ label: 'Save to Recordings', icon: 'rec', sub: T('catch-up, downloaded like a movie'), action: function () {
+      var p = h.p;
+      Record.saveCatchup(c, p).then(function () { U.toast(T('Saving "{x}" to Recordings', { x: p.t || L.name(c) }), 4000); }, function (e) { U.toast(e && e.message || T('Couldn\'t save it'), 6000); });
+    } });
     items.push({ label: 'Watch fullscreen', icon: 'full', action: function () { if (isPlaying(c)) Views.goFull(); else Views.startChannel(c, false, Views.goFull); } });
     if (!isPlaying(c)) items.push({ label: 'Play in the window', icon: 'window', action: function () { preview(c, true); } });
     if (h.p && h.p.s <= now && h.p.e > now && c.arch) items.push({ label: 'Watch from the start', icon: 'start', sub: 'catch-up', action: function () { Views.playCatchup(c, h.p, 0); } });
@@ -4727,6 +4932,9 @@ var Guide = (function () {
       var ms2 = heldFor(a), t = Date.now();
       // A Left still held after the first press: a hold, so the groups it was about to open don't.
       if (ms2 > 0 && leftTap) { clearTimeout(leftTap); leftTap = 0; }
+      /* Held past two and a half seconds: a day at a time (the same time the next or previous day), about one a
+         second, as far as the guide or the channel's catch-up goes. */
+      if (ms2 > DAY_HOLD) { if (t - dayAt < 900) return true; dayAt = t; dayJump(a === 'right' ? 1 : -1); return true; }
       if (ms2 > 0 && ms2 < 1000 && t - stepAt < 120) return true;
       stepAt = t;
       if (a === 'right') moveTime(1);
