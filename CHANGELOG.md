@@ -4,11 +4,71 @@
 
 <!-- Start each headline with where it applies: [All], [LG webOS], [Android TV], [Phone app] or [Website].  The release notes group by it. -->
 
+## 0.6.0 (alpha 302, 2026-12-10)
+
+Pre-release: expect rough edges, and keep a backup before installing.
+
+### New in alpha 302
+
+- **[All] Quick actions in the full info panel**: the second press of Info (or of OK, when OK shows the info bar) now has a row of action pills under what's on: Pause, Record, From start, Favorite, Audio, Subtitles and More, which shows every quick action there as more pills.  **◀ ▶** pick, **OK** does it, **▼** opens your recent channels.
+- **[All] All recent channels as a grid**: All recent at the end of the recent strip now opens a full-screen screen: the highlighted channel's programme in full at the top (kind, details, summary, poster, what's next), and a grid of channel cards with what's on, minutes left, what's next and when you watched each one.
+- **[All] Plex: Recently added as posters**: the Recently added rows on Plex's home show posters instead of wide pictures.
+- **[All] Up next poster inside its card**: the poster of what's up next now sits in the Up next card beside its name, instead of standing over the picture above it, and the panel stays as short as without one.
+- **[All] Fix: Text size counts with taller guide rows**: with Guide row size set larger, Small, Medium and Large all showed the guide in one size.
+- **[All] Fix: one steady start screen**: the TiviBro logo stays in one place from the TV's launch picture until the lists are in, with only a loading line under it, instead of an empty layout and a second, smaller logo flashing in between.
+- **[All] Fix: Picture in picture's shade reaches the bottom**: the dark band behind the button hints in Multiview's picture in picture stopped short of the screen's bottom edge.
+
+## 0.6.0 (alpha 301, 2026-12-10)
+
+Pre-release: expect rough edges, and keep a backup before installing.
+
+### New in alpha 301
+
+- **[All] Back to the channel on a button**: in the channel list and the guide, a button can take the channel playing (or the last one) straight to fullscreen (Settings > Remote and buttons).
+- **[All] Dialogue boost on a button**: Settings > Remote and buttons can give the Dialogue boost menu a button of its own while watching.
+- **[All] Fix: Search shows each movie's and show's category again**: the category under a title in Search never appeared, so versions of one film (4K, dubbed) can now be told apart there.
+- **[Phone app] Fix: no old programmes on other TVs' cards**: a TV with TiviBro in the background, or a programme that ended a while ago, no longer shows as Now on the TV, and the card says On instead of TiviBro open.
+- **[All] Fix: a download that turns out to be a web page fails**: when the provider sends an error page instead of the video, the download says so instead of saving a file nothing can play.
+- **[LG webOS] Fix: a USB drive comes back after a format that failed**: it's plugged in again by itself instead of staying gone until the TV restarts.
+- **[All] Fix: your edits survive a provider that renumbers its channels**: hand-picked guide links, your own groups, Favorites, Recent and the rest follow a channel to its new id when a reload finds it under the same name in the same group.
+- **[LG webOS] Fix: less memory for movies and shows on 1 GB TVs with several playlists**: the helper keeps at most 100,000 titles in memory at once, so four playlists from one provider no longer close TiviBro.
+- **[LG webOS] Fix: the Guide button with several profiles**: opening TiviBro with the Guide button while Who's watching was asking left the remote stuck; the guide now opens once you pick.
+- **[All] Fix: the Channel logos preview no longer flickers** when some logos can't be loaded.
+
+## 0.6.0 (alpha 300, 2026-12-09)
+
+Pre-release: expect rough edges, and keep a backup before installing.
+
+### New in alpha 300
+
+- **[All] Downloads say how long is left, and a failed one can be tried again**: Recordings shows each download's speed and about how long is left, and a download that failed or was cancelled has Try the download again in its options.  Each download says which playlist it's from, and USB drives are named by their maker and size, not only sda1.
+- **[All] Movies and Shows know what you downloaded**: a downloaded movie or episode's options play its copy from Recordings (no provider connection), and one on its way says so instead of offering to download it again.
+- **[LG webOS] Format a USB drive as exFAT, NTFS or FAT32 on any rooted TV**: a TV whose webOS lacks a formatting tool (some couldn't make FAT32) downloads TiviBro's the first time, a few hundred KB.
+- **[All] Recent channels, reworked**: Hold Yellow while watching (Hold Green with the Magic Remote) brings up a strip of your recent channels along the bottom, each with what's on, its progress and when you watched it; the highlighted one says what's next.  Hold OK on one pins it to the front (up to three) or takes it out of Recent.  The Recent group shows when you last watched each, your time on it this week beside the preview, and can show Today, This week or Most watched (its options, or the chips over the list).
+- **[All] Settings > Notifications**: every note, alert and question TiviBro shows by itself, on or off in one place.  New switches for the sound converter's notes (now once a session), channel notes like Back on air, watchlist finds, programmes you missed, new files and show matches in My media, Plex and Jellyfin tips and provider trouble.  The pages they concern link there.
+- **[All] The info panel shows what's up next with its poster**, for a movie or series TMDB knows (Settings > Playback).  Dialogue boost, night mode or even volume shows as a small chip beside the group instead of a message on every channel change.
+- **[All] Weather by the clock**: Settings > Appearance > Weather by the clock puts the temperature and the sky beside TiviBro's clock, and Screensaver > Weather on the screensaver under its clock, for a town you pick (from Open-Meteo).
+- **[All] The screensaver's clock moves**: on every look it fades out and back in at another spot every three minutes, and one look fades to black before the next, so going from the Earth to sunrise from space no longer flashes.
+- **[All] Release notes on the phone and in Settings say where each change applies**, and a fix's line says what it fixes.
+- **[All] Settings, tidied**: Playback is in Picture, Switching channels, Catch-up and seeking, and Intros and credits, with the everyday switches out of Advanced.  The Channels screen's settings live in Channels and groups > Channels screen, channel numbers sit with the logos in Appearance, and every page starts with a heading.
+
+## 0.6.0 (alpha 299, 2026-12-09)
+
+Pre-release: expect rough edges, and keep a backup before installing.
+
+### New in alpha 299
+
+- **[All] The guide no longer freezes TiviBro for seconds after it starts**: on a big channel list, matching the guide to the channels held the TV for up to 20 seconds at every start, the remote doing nothing.  It now works in small steps, is remembered between starts (done again only when the guide, the list or your edits change), and leaves out the groups and channels you hid.  Those keep a guide that comes by its guide id, and get the rest when you show them again: at once when the guide already knows their names, otherwise with its next read.
+- **[All] Stop the channel when you leave the guide**: Settings > Playback > "Keep the channel playing in Settings and Search".  On (as before), the channel carries on in a corner of those screens.  Off, it stops when you leave the guide or Channels.
+- **[All] Fix**: a Custom buffer keeping 2 seconds or less behind the picture no longer throws errors while a channel plays (#336).
+- **[All] Fix**: a poster that won't load isn't asked for again and again as rows are drawn (#337), and the hints along the bottom are readable on light themes with the side menu open.
+- **[Android TV] Fix**: Multiview's picture in picture showed the small box empty on a box (its video was drawn under the theme).  On a TV, the big box no longer has a blue edge around the whole screen.
+
 ## 0.6.0 (alpha 298, 2026-12-09)
 
 Pre-release: expect rough edges, and keep a backup before installing.
 
-### New in alpha 298
+### In alpha 298
 
 - **[All] Multiview layouts**: Green picks Side by side, Picture in picture (one channel fills the screen with a small one in the corner), One big with two small, or Four boxes.  In the layouts with a big box, OK on a small one swaps it into the big one with the sound.
 - **[All] A volume for each channel**: Hold OK on a channel > Volume… (or ⋯ > Volume… on a channel in the web editor and the phone app's editor) brings one that's louder than the rest down a few steps, whenever it plays.

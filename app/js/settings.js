@@ -15,14 +15,14 @@ var Settings = (function () {
      ALIAS: old ids, so links, older phone apps and tests still land somewhere sensible. */
   var SECTIONS = [['language', 'Language'], ['playlists', 'Playlists and accounts'], ['connect', 'Phone app and web editor'], ['guide', 'Guide'], ['channels', 'Channels and groups'],
     ['sports', 'Sports'], ['names', 'Channel and group names'], ['servers', 'Servers and storage'], ['playback', 'Playback'], ['audio', 'Audio and subtitles'], ['recording', 'Recording and live pause'], ['remote', 'Remote and buttons'],
-    ['vod', 'Movies and shows'], ['media', 'My media'], ['plex', 'Plex'], ['jellyfin', 'Jellyfin'], ['reminders', 'Reminders and watchlist'], ['profiles', 'Profiles'], ['parental', 'Parental controls'], ['look', 'Appearance'], ['keys', 'Online services'],
+    ['vod', 'Movies and shows'], ['media', 'My media'], ['plex', 'Plex'], ['jellyfin', 'Jellyfin'], ['reminders', 'Reminders and watchlist'], ['profiles', 'Profiles'], ['parental', 'Parental controls'], ['look', 'Appearance'], ['notices', 'Notifications'], ['keys', 'Online services'],
     ['backups', 'Backups and restore points'], ['about', 'System']];
   /* Pages that open by an id of their own (Settings.section, and the phone app's and web editor's "settings" with sec):
      [section, the row's label, or other labels it goes by].  The Arrange pages, from the phone's Movies, Shows, My
      media and Plex tabs. */
   var PAGES = { 'arrange-movies': ['vod', 'Arrange Movies shelves'], 'arrange-shows': ['vod', 'Arrange Shows shelves'],
     'arrange-media': ['media', 'Arrange Home shelves', 'Arrange shelves'], 'arrange-plex': ['plex', 'Arrange Home shelves'], 'arrange-jellyfin': ['jellyfin', 'Arrange Home shelves'] };
-  var ALIAS = { lang: 'language', groups: 'channels', updates: 'about', diag: 'about', system: 'about', phone: 'connect', editor: 'connect', watchlist: 'reminders', apikeys: 'keys', tokens: 'keys', services: 'keys', subtitles: 'audio',
+  var ALIAS = { lang: 'language', groups: 'channels', updates: 'about', diag: 'about', system: 'about', phone: 'connect', editor: 'connect', watchlist: 'reminders', notifications: 'notices', alerts: 'notices', popups: 'notices', apikeys: 'keys', tokens: 'keys', services: 'keys', subtitles: 'audio',
     movies: 'vod', shows: 'vod', libraries: 'media', accounts: 'playlists', appearance: 'look', trakt: 'media', buttons: 'remote', livepause: 'recording', teams: 'sports', scores: 'sports', storage: 'servers', cloud: 'servers' };
   var sec = 1, zone = 'nav', sel = 0, items = [], scrollEl = null, rowEls = [];
   /* Phone app: test builds only while the Android app is in the works (release builds show the web editor alone).
@@ -69,8 +69,8 @@ var Settings = (function () {
      only to troubleshoot sit at the bottom of their page under an Advanced heading, always there, never behind
      another row.  The phone and the web editor see the same rows (rowsOf). */
   var ADV = ['Profile details', 'Start learning again', 'Start-up buffer', 'Read-ahead', 'Keep behind playhead', 'Freeze detection', 'Reconnect attempts',
-    'Player engine', 'Channels with their own player', 'Stream format', 'Channels with their own format', 'Connection', 'Network helper', 'Buffer meter', 'Buffer info on demand', 'When a channel stops working',
-    'HDR and Dolby Vision', 'Keep the picture while reconnecting', 'Black screen while switching', 'Show stream details in the info panel', 'Memory-safe playback', 'Fallback audio language',
+    'Player engine', 'Channels with their own player', 'Stream format', 'Channels with their own format', 'Connection', 'Network helper', 'Buffer meter', 'Buffer info on demand',
+    'Memory-safe playback', 'Fallback audio language',
     'Keep downloaded subtitles', 'Audio converter', 'Learn a button', 'Button tester', 'Reset every button', 'Detailed logging', 'User-Agent', 'Provider guide time offset',
     'Reset watch time', 'View network helper log', 'Clear log', 'What this TV can play', 'What this box can play', 'Report a problem in the menu', 'Count this TV in the install numbers', 'Count this box in the install numbers'];
   function advanced(it) { return !!(it && !it.head && !it.preview && !it.keep && ADV.indexOf(it.label) >= 0); }
@@ -216,7 +216,8 @@ var Settings = (function () {
     out.push(choice('Buffer meter', 'Shows how many seconds of video are banked, in fullscreen.', ['auto', 'always', 'off'], ['When low', 'Always', 'Off'], function () { return s.meter; }, function (v) { s.meter = v; save(); }));
     out.push(choice('Buffer info on demand', Keymap.bufferHint() + ' shows the buffer meter and stream info, even with the meter off.  Press again to hide it.  Any button can do this: Settings > Remote and buttons.',
       [5, 10, 30, 0], ['5 seconds', '10 seconds', '30 seconds', 'Until pressed again'], function () { return s.meterPeek == null ? 10 : +s.meterPeek; }, function (v) { s.meterPeek = v; save(); }));
-    out.push(head('Player'));
+    // The player itself: everything here but the box's own rows sits under Advanced (ADV), so the heading is the box's.
+    if (onBox()) out.push(head('Player'));
     out.push(choice('Player engine',
       'Automatic uses the built-in demuxer for fine buffer control and falls back to the TV player when a server blocks it.  TV player uses the least CPU but ignores buffer settings.  One channel can have its own: hold OK on it > Player.',
       ['auto', 'mse', 'native'], ['Automatic', 'Built-in demuxer', 'TV player'], function () { return s.engine; }, function (v) { s.engine = v; save(); Views.pipRestart(); }));
@@ -247,13 +248,31 @@ var Settings = (function () {
       : T('Automatic uses the network helper: a part of TiviBro that runs in the background on the TV and fetches your channels, guide and streams for the app.  webOS needs it for most providers.  Direct asks the provider straight from the app, which only works with servers that allow it.  Channel lists still load through the helper when it runs, so a big one can\'t close TiviBro.'),
       ['auto', 'direct'], ['Automatic (recommended)', 'Direct'], function () { return s.network || 'auto'; }, function (v) { s.network = v; save(); Views.pipRestart(); }));
     out.push(info('Network helper', Net.port ? 'running' : 'not running'));
-    out.push(choice('HDR and Dolby Vision', 'Automatic plays Dolby Vision through the TV player, which switches the screen into Dolby Vision itself, and keeps HDR10 and HLG on the built-in player for its steadier buffering.  Choose TV player for all HDR if HDR pictures look washed out or grey.',
-      ['auto', 'tv', 'builtin'], ['Automatic', 'TV player for all HDR', 'Built-in player'], function () { return s.hdrRoute || 'auto'; }, function (v) { s.hdrRoute = v; save(); Views.pipRestart(); }));
+    out.push(head('Picture'));
     // A film shape set from the quick menu (Aspect > Film shape…) shows by its name and stays in the cycle.
     var aspV = Player.ASPECTS.map(function (a) { return a[0]; }), aspL = Player.ASPECTS.map(function (a) { return a[1]; }), aspOn = Player.displayFor(null);
     if (Player.filmShape(aspOn) || Player.wideBy(aspOn)) { aspV.push(aspOn); aspL.push(Player.aspectName(aspOn)); }
     out.push(choice('Aspect', 'The shape of the picture for every channel and video: Original, Fill (stretched to the screen), Zoom (fills it, edges cropped), 4:3, 14:9 (a little wider than 4:3), 16:9 (for a squashed picture), 21:9 (a 2.35:1 film fills the screen) or 4:3 to 16:9.  A channel or video can have its own from the quick menu, which also has Film shape for any wide film (IMAX 1.90, 2.39 and so on) and Stretch wider for a picture squeezed sideways.',
       aspV, aspL, function () { return Player.displayFor(null); }, function (v) { Player.setAspect(v, null); save(); }));
+    out.push(choice('HDR and Dolby Vision', 'Automatic plays Dolby Vision through the TV player, which switches the screen into Dolby Vision itself, and keeps HDR10 and HLG on the built-in player for its steadier buffering.  Choose TV player for all HDR if HDR pictures look washed out or grey.',
+      ['auto', 'tv', 'builtin'], ['Automatic', 'TV player for all HDR', 'Built-in player'], function () { return s.hdrRoute || 'auto'; }, function (v) { s.hdrRoute = v; save(); Views.pipRestart(); }));
+    // How LG TVs show a UHD Blu-ray's Dolby Vision: not a box's question.
+    if (!onBox()) out.push(choice('Dolby Vision 7 (UHD Blu-ray)', 'A UHD Blu-ray remux\'s Dolby Vision (profile 7) shows only as HDR10 on LG TVs.  Automatic: played as profile 8.1 through the converter, in Dolby Vision (the base picture with its Dolby Vision brightness data, as dovi_tool makes it).  Off: HDR10, as before.',
+      ['auto', 'off'], ['Automatic, in Dolby Vision', 'Off, HDR10'], function () { return s.dv7 === 'off' ? 'off' : 'auto'; }, function (v) { s.dv7 = v; save(); }));
+    out.push(head('Switching channels'));
+    out.push(toggle('Info panel when switching channels', 'Off shows just the number and name.', function () { return s.osdOnZap !== false; }, function (v) { s.osdOnZap = v; save(); }));
+    out.push(toggle('Channels before and after while zapping', 'With CH + and CH −, the channel before and after the one shown, on the right, with what\'s on.', function () { return s.zapSides !== false; }, function (v) { s.zapSides = v; save(); }));
+    // How long the info panel stays (Appearance) and which way Up and Down change channel (Remote and buttons).
+    out = out.concat(also('look', ['Info panel stays for']), also('remote', ['Up and Down in fullscreen']));
+    out.push(toggle('Channel logo in the info panel', 'Before the channel\'s number and name.', function () { return s.osdLogo !== false; }, function (v) { s.osdLogo = v; save(); }));
+    out.push(toggle('Up next poster in the info panel', 'The poster of what\'s up next, in its card, for a movie or series TMDB knows.', function () { return s.osdPoster !== false; }, function (v) { s.osdPoster = v; save(); }));
+    out.push(toggle('Show stream details in the info panel', 'Resolution and which player is in use.', function () { return s.osdMedia !== false; }, function (v) { s.osdMedia = v; save(); }));
+    out.push(toggle('Keep the picture while reconnecting', 'When a channel drops for a moment, the last picture stays on screen with a small Reconnecting notice instead of going black.  Not every stream allows it (the TV player draws some itself).', function () { return s.holdFrame !== false; }, function (v) { s.holdFrame = v; save(); }));
+    out.push(toggle('Black screen while switching', 'Hides the last picture until the next channel starts.', function () { return !!s.blackSwitch; }, function (v) { s.blackSwitch = v; save(); }));
+    // When a channel won't play: another version, and the question after 12 seconds (Notifications).
+    out.push(choice('When a channel stops working', 'Switches to another version of the same channel, such as the HD copy of a Full HD channel, or one you hid.  It only happens once the player has run out of retries.',
+      ['auto', 'ask', 'off'], ['Switch to another version', 'Ask me', 'Keep retrying'], function () { return s.backups || 'auto'; }, function (v) { s.backups = v; save(); }));
+    out = out.concat(also('notices', ['Ask when a channel is slow to start']));
     out.push(head('Catch-up and seeking'));
     out.push(choice('Skip step', 'For Left and Right while watching catch-up or a movie.', [10, 15, 30, 60, 120], ['10 seconds', '15 seconds', '30 seconds', '1 minute', '2 minutes'], function () { return +s.skip; }, function (v) { s.skip = v; save(); }));
     out.push(choice('Rewind / fast forward step', 'For the ◀◀ and ▶▶ buttons while watching catch-up or a movie.', [30, 60, 120, 300, 600], ['30 seconds', '1 minute', '2 minutes', '5 minutes', '10 minutes'], function () { return +s.ffStep || 120; }, function (v) { s.ffStep = v; save(); }));
@@ -263,9 +282,7 @@ var Settings = (function () {
       ['auto', 'on', 'off'], ['Automatic', 'Always on', 'Off'], function () { return s.memSafe || 'auto'; }, function (v) { s.memSafe = v; save(); }));
     out.push(choice('Seek previews', 'A picture of the movie or episode where you\'re seeking to, over the bar, made on the TV from what plays (nothing of your library is read).  Automatic: with Memory-safe playback on, only for movies up to 1080p and nothing made ahead.  Red in the player too.',
       ['auto', 'on', 'off'], ['Automatic', 'On, 4K too', 'Off'], function () { return s.seekPreviews || 'auto'; }, function (v) { s.seekPreviews = v; save(); }));
-    // How LG TVs show a UHD Blu-ray's Dolby Vision: not a box's question.
-    if (!onBox()) out.push(choice('Dolby Vision 7 (UHD Blu-ray)', 'A UHD Blu-ray remux\'s Dolby Vision (profile 7) shows only as HDR10 on LG TVs.  Automatic: played as profile 8.1 through the converter, in Dolby Vision (the base picture with its Dolby Vision brightness data, as dovi_tool makes it).  Off: HDR10, as before.',
-      ['auto', 'off'], ['Automatic, in Dolby Vision', 'Off, HDR10'], function () { return s.dv7 === 'off' ? 'off' : 'auto'; }, function (v) { s.dv7 = v; save(); }));
+    out.push(head('Intros and credits'));
     /* Skip intro and Skip credits (skipper.js), each a button, by itself or off, as Plex Pass has them.  Before
        these, one switch (skipIntro) turned both off: Off there is Off here. */
     var skipMode = function (key) { var v = s[key]; return v === 'button' || v === 'auto' || v === 'off' ? v : s.skipIntro === false ? 'off' : 'button'; };
@@ -278,22 +295,13 @@ var Settings = (function () {
     // Live pause and the rewind buffer, from Recording and live pause: people look for them under Playback too.
     out.push(head('Live pause'));
     out = out.concat(also('recording', ['Pause live TV', 'Live pause on the network share', 'Rewind buffer']));
-    out.push(head('Switching channels'));
-    out.push(choice('When a channel stops working', 'Switches to another version of the same channel, such as the HD copy of a Full HD channel, or one you hid.  It only happens once the player has run out of retries.',
-      ['auto', 'ask', 'off'], ['Switch to another version', 'Ask me', 'Keep retrying'], function () { return s.backups || 'auto'; }, function (v) { s.backups = v; save(); }));
-    out.push(toggle('Ask when a channel is slow to start', 'After 12 seconds without a picture: says what TiviBro has seen, and asks whether to keep trying, start over, try another version or stop.', function () { return s.slowAsk !== false; }, function (v) { s.slowAsk = v; save(); }));
-    out.push(toggle('Info panel when switching channels', 'Off shows just the number and name.', function () { return s.osdOnZap !== false; }, function (v) { s.osdOnZap = v; save(); }));
-    out.push(toggle('Channels before and after while zapping', 'With CH + and CH −, the channel before and after the one shown, on the right, with what\'s on.', function () { return s.zapSides !== false; }, function (v) { s.zapSides = v; save(); }));
-    // How long the info panel stays (Appearance) and which way Up and Down change channel (Remote and buttons).
-    out = out.concat(also('look', ['Info panel stays for']), also('remote', ['Up and Down in fullscreen']));
-    out.push(toggle('Channel logo in the info panel', 'Before the channel\'s number and name.', function () { return s.osdLogo !== false; }, function (v) { s.osdLogo = v; save(); }));
-    out.push(toggle('Show stream details in the info panel', 'Resolution and which player is in use.', function () { return s.osdMedia !== false; }, function (v) { s.osdMedia = v; save(); }));
-    out.push(toggle('Keep the picture while reconnecting', 'When a channel drops for a moment, the last picture stays on screen with a small Reconnecting notice instead of going black.  Not every stream allows it (the TV player draws some itself).', function () { return s.holdFrame !== false; }, function (v) { s.holdFrame = v; save(); }));
-    out.push(toggle('Black screen while switching', 'Hides the last picture until the next channel starts.', function () { return !!s.blackSwitch; }, function (v) { s.blackSwitch = v; save(); }));
     // Nobody watching (views.js idleWatch): after hours without a button press, Still watching?, then it stops.
     out.push(head('While you watch'));
     out.push(choice('Stop playback when nobody is watching', 'After this long without a button pressed (the remote or the phone app), TiviBro asks if you\'re still watching and stops a minute later if nobody answers.  It frees your provider\'s connection and spares the screen.  Recordings carry on.',
       [0, 2, 3, 4, 6], ['Never', '2 hours', '3 hours', '4 hours', '6 hours'], function () { return +s.idleStop || 0; }, function (v) { s.idleStop = v; save(); }));
+    // views.js doSwitch: off, Settings and Search stop the channel instead of keeping it in their corner.
+    out.push(toggle('Keep the channel playing in Settings and Search', 'The channel carries on in a corner while you look through Settings or Search.  Off, it stops when you leave the guide or Channels.  Movies, Shows and the other screens always stop it.',
+      function () { return s.pipKeep !== false; }, function (v) { s.pipKeep = v; save(); }));
     out.push(toggle('Incognito', 'Nothing you watch is remembered while this is on: no Recent channels, last channel, search history, resume points or watched marks, and nothing sent to Trakt.  Plex and Jellyfin may still keep where you stopped on their server.  Turns off only here.',
       function () { return !!s.incognito; }, function (v) { s.incognito = v; save(); if (Views.incognitoMark) Views.incognitoMark(); U.toast(v ? T('Incognito on: nothing you watch is remembered') : T('Incognito off')); }));
     return out;
@@ -616,10 +624,10 @@ var Settings = (function () {
       action('Scan all libraries', 'Look for added and removed movies and episodes.  Green on the My media screen.', heavy(function () { Media.rescanAll(); })),
       action('Fetch details for all', 'Look up movies, shows and owned episodes on TMDB, and refresh details in another language.  Yellow on My media.', heavy(function () { Media.fetchMissingDetails(); })),
       choice('Look for new files', 'A quick look at each library for files added or removed, like Plex, scanning only one that changed.  Also when TiviBro starts and when My media opens.  Green on My media scans everything now.', [15, 60, 360, 0], ['Every 15 minutes', 'Every hour', 'Every 6 hours', 'Only when I press Green'], function () { return MediaStore.preferences().checkEvery; }, function (v) { Media.updatePreferences({ checkEvery: v }); Media.newMediaSoon(); paint(); }),
-      activityRow(),
       (function () { var it = info('Fetching details now', ''); it.value = function () { return Media.busyText ? (Media.busyText().replace(/^Fetching details: /, '') || 'Nothing running') : ''; }; return it; })(),
       tvOnly(action('Edit on a computer', 'Shows a code for a computer or phone browser: the web editor\'s My media page, for typing server logins, fixing many matches at once and TV show episodes.', function () { WebEdit.showJoin('media'); })),
       tmdbLink());
+    out = out.concat(also('notices', ['Background work in the corner', 'New files in My media', 'Show matches in My media']));
     // Display and Trakt in place (they were pages of their own).
     out = out.concat(mediaDisplay());
     if (typeof Trakt !== 'undefined') out = out.concat(trakt().map(function (it) { return it && it.head && it.label === 'Account' ? head('Trakt') : it; }));
@@ -1211,7 +1219,7 @@ var Settings = (function () {
 
   /* ---------- remote ---------- */
   function remote() {
-    var out = [];
+    var out = [head('Your remote')];
     /* Remote profiles (keymap.js profiles): a whole set of buttons for one kind of remote, in the order that suits
        this device.  Picking one asks first when buttons were changed by hand, since every button is replaced. */
     out.push(remoteProfileRow());
@@ -1238,7 +1246,7 @@ var Settings = (function () {
       U.toast('Press any button', 5000);
       UI.captureNext(function (code, known) { U.toast('Key code ' + code + (known ? ':  ' + Keymap.label(known) : ':  not assigned'), 4000); });
     })));
-    out.push(head(''));
+    out.push(head('Reset'));
     out.push(action('Reset every button', '', function () { UI.confirm('Put every button back as it came?', 'Reset', function () { Keymap.reset(); U.toast('Default buttons restored'); build(); }); }));
     return out;
   }
@@ -1329,14 +1337,13 @@ var Settings = (function () {
          have little else (Back itself then goes back as it's let go). */
       if ((b[0] !== 'back' || onBox()) && !((ctx === 'list' || ctx === 'guide') && arrowish[b[0]] && !(b[0] === 'back' && onBox())) && !(ctx === 'guide' && (b[0] === 'rew' || b[0] === 'ff'))) out.push(slot('long:' + b[0], I18n.raw(I18n.t('Hold {x}', { x: I18n.t(b[1]) }))));
     });
-    out.push(head(''));
     out.push(action('Reset this screen', '', function () { UI.confirm('Put this screen\'s buttons back as they came?', 'Reset', function () { Keymap.reset(ctx); U.toast('Defaults restored'); build(); }); }));
     return out;
   }
 
   /* ---------- playlists ---------- */
   function playlists() {
-    var s = S(), out = [];
+    var s = S(), out = [head('Your playlists')];
     // Several playlists on: all of them are used at once, the first one's groups first.
     var multi = L.multi;
     s.playlists.forEach(function (raw) {
@@ -1366,10 +1373,7 @@ var Settings = (function () {
       s.playlists.forEach(function (raw) { var p = Store.normalize(raw); out.push(onSwitch(p, I18n.raw(p.name || (p.type === 'xtream' ? p.user : 'M3U')))); });
     }
     // A warning on the TV before a subscription ends (subwarn.js), and once it has ended.
-    out.push(choice('Warn before a subscription ends', 'A message on the TV when a playlist\'s subscription ends within this many days, and once it has ended.  Once a day at most.  Your provider has to say when it ends (most Xtream Codes and Stalker providers do).',
-      [0, 1, 3, 7, 14], ['Off', '1 day', '3 days', '7 days', '14 days'],
-      function () { return +s.subWarnDays || 0; },
-      function (v) { s.subWarnDays = v; save(); SubWarn.check(); }));
+    out = out.concat(also('notices', ['Warn before a subscription ends']));
     // Several playlists on: where the others' channels show up (mixPage).
     if (mixable().length) out.push(page('Mixing playlists', 'Where your other playlists\' channels show up: All channels, Favorites and your groups, My teams, Events by time, Movies on now, Recently added and Search.',
       'Mixing playlists', mixOverview, function () { return mixSummary(); }));
@@ -1606,7 +1610,7 @@ var Settings = (function () {
     if (active) out.push(link('Channel and group names', p.names && p.names.enabled ? 'On' : 'Off', 'names'));
     else out.push(page('Channel and group names', p.names && p.names.enabled ? 'On' : 'Off', 'Channel and group names', function () { return namesPage(p); }));
     out.push(page('Event channels', p.events && p.events.on === false ? 'Off' : 'On', 'Event channels', function () { return eventsPage(p); }));
-    out.push(head(''));
+    out.push(head('Delete'));
     /* The only playlist too (an expired one, discussion #36): TiviBro then starts again on the screen that
        adds a playlist, as on a new TV. */
     out.push(action('Delete this playlist', only ? 'It is your only playlist: removes it with its groups, favorites, hidden items and cached data, and TiviBro starts again on the screen that adds a playlist.' : 'Removes its groups, favorites, hidden items and cached data.  Turning it off (above) keeps them instead.', function () { deletePlaylist(p); }));
@@ -2070,6 +2074,7 @@ var Settings = (function () {
   function groups() {
     var s = S(), out = [], hid = L.hiddenItems();
     function apply() { Store.saveSettings(); relist(); build(); }
+    out.push(head('Groups'));
     out.push(page('Manage groups', 'Show or hide each group in one list.  ' + hid.groups.length + ' hidden now.', 'Manage groups', manageGroups));
     out.push(page('Sort each group', 'The order of the channels in each group, Next event first for sports and PPV included.', 'Sort each group', groupSortPage));
     out.push(page('Rename groups', 'Give any group a name of your own, typed on the TV or the phone.', 'Rename groups', renamePage));
@@ -2085,6 +2090,7 @@ var Settings = (function () {
       out.push(toggle('Show All channels', '', function () { return s.showAll; }, function (v) { s.showAll = v; apply(); }));
       out.push(toggle('Show Recent channels', '', function () { return s.showRecent; }, function (v) { s.showRecent = v; apply(); }));
       out.push(choice('Recent channels kept', '', [10, 20, 30, 50], ['10', '20', '30', '50'], function () { return +s.recentCount; }, function (v) { s.recentCount = v; save(); }));
+      out.push(action('Clear recent channels', 'Pinned ones stay.', function () { L.clearRecent(); relist(); U.toast(T('Recent channels cleared')); }));
       out.push(toggle('Show Favorites group', '', function () { return s.showFav !== false; }, function (v) { s.showFav = v; apply(); }));
       out.push(toggle('Show Movies on now', 'A group of the movies on now, most left first, then the ones starting within the hour.  Needs a TMDB token, or TheTVDB under Movies: details from (Settings > Movies and shows).',
         function () { return s.moviesGroup !== false; }, function (v) { s.moviesGroup = v; apply(); if (typeof Movies !== 'undefined') Movies.poke(); }));
@@ -2113,9 +2119,8 @@ var Settings = (function () {
     // Hiding channels by what's on them or what they are: Channel and group names, and Parental controls.
     out = out.concat(also('names', ['Hide channels with nothing on']), also('parental', ['Hide adult channels']));
     tidyRows(out);
-    // The Channels screen and where the lists open, from Appearance.
     out.push(head('Channels screen'));
-    out = out.concat(also('look', ['Channels screen in the menu', 'Preview on the Channels screen', 'OK on a channel in the Channels screen', 'Lists open on', 'Group to open on']));
+    channelsScreen(out);
     out.push(head('Reset'));
     out.push(action('Reset this playlist\'s edits', 'Removes your groups, renames, guide assignments and hidden items.', function () {
       UI.confirm('Clear every group, rename and hidden item for this playlist?', 'Reset', function () { Store.resetEdits(); relist(); build(); });
@@ -2145,7 +2150,7 @@ var Settings = (function () {
     var out = [], hid = L.hiddenItems();
     if (!hid.groups.length) return [info('No hidden groups', '')];
     out.push(action('Restore all groups', hid.groups.length + ' hidden', function () { hid.groups.forEach(function (g) { L.hideGroup(g.id, false); }); relist(); build(); }));
-    out.push(head(''));
+    out.push(head('Hidden groups'));
     hid.groups.forEach(function (g) { out.push(action(I18n.raw(g.name), '', function () { L.hideGroup(g.id, false); U.toast(g.name + ' restored'); relist(); build(); }, function () { return 'Restore'; })); });
     return out;
   }
@@ -2153,7 +2158,7 @@ var Settings = (function () {
     var out = [], hid = L.hiddenItems();
     if (!hid.channels.length) return [info('No hidden channels', '')];
     out.push(action('Restore all channels', hid.channels.length + ' hidden', function () { hid.channels.forEach(function (c) { L.hideChannel(c.k, false); }); relist(); build(); }));
-    out.push(head(''));
+    out.push(head('Hidden channels'));
     hid.channels.forEach(function (c) { out.push(action(I18n.raw(L.name(c)), I18n.raw(L.groupName(c.g)), function () { L.hideChannel(c.k, false); U.toast(L.name(c) + ' restored'); relist(); build(); }, function () { return 'Restore'; })); });
     return out;
   }
@@ -2197,8 +2202,7 @@ var Settings = (function () {
     });
     out.push(info('The main North American leagues (NFL, NBA, NHL, MLB, WNBA and MLS), college football (the FBS schools), men\'s college basketball (those schools and the main Division I ones without FBS football), cricket (the national sides, men\'s and women\'s, and the big T20 leagues\' teams) and Formula 1.  Other college sports, women\'s college games, junior and minor league teams, and other leagues aren\'t in it yet.', ''));
     out.push(head('While you watch'));
-    out.push(toggle('My teams\' scores while watching', 'While you watch another channel full screen, a live game of a team you follow shows its score in a corner of the screen, kept up to date (several take turns).  Not the game you\'re watching (its broadcast has its own), and never over movies, shows, Plex or your own media.',
-      function () { return s.sportsBar !== false; }, function (v) { s.sportsBar = v; Store.saveSettings(); paint(); }));
+    out = out.concat(also('notices', ['My teams\' scores while watching']));
     if (s.sportsBar !== false) out.push(choice('Where the scores go', 'The corner of the screen.  Pick one your channels\' own logos and scores don\'t use.', ['tl', 'tr', 'bl', 'br'], ['Top left', 'Top right', 'Bottom left', 'Bottom right'],
       function () { return /^(tl|tr|bl|br)$/.test(s.sportsBarAt || '') ? s.sportsBarAt : 'tr'; }, function (v) { s.sportsBarAt = v; Store.saveSettings(); paint(); }));
     /* Which followed teams' games the corner shows (sportsBarOff: the ones it leaves out).  Only the corner:
@@ -2213,8 +2217,7 @@ var Settings = (function () {
         });
       }));
     }));
-    out.push(toggle('Alerts for my teams', 'A close game near the end asks whether to switch to it, and a final score says so, wherever you are in TiviBro.  Never for the game you\'re watching.',
-      function () { return s.sportsAlerts !== false; }, function (v) { s.sportsAlerts = v; Store.saveSettings(); paint(); }));
+    out = out.concat(also('notices', ['Alerts for my teams']));
     /* Which followed teams' final scores pop up (sportsFinalOff: the ones that don't).  The close-game question
        and everything else stay as they are. */
     if (s.sportsAlerts !== false && mine.length) out.push(page('Final scores', (s.sportsFinalOff || []).length ? T('{x} of {y} teams', { x: mine.length - mine.filter(function (t) { return (s.sportsFinalOff || []).indexOf(t.id) >= 0; }).length, y: mine.length }) : T('All your teams'), 'Final scores', function () {
@@ -2304,8 +2307,7 @@ var Settings = (function () {
     // Logos and numbers, from Appearance: the guide is where people look for them.
     out = out.concat(also('look', ['Channel logos', 'Logo library', 'Logo library style', 'Show channel numbers']));
     out.push(head('Notices'));
-    out.push(choice('Guide loading notices', 'The small note in the corner while the guide loads ("Loading guide 45%", then "Guide loaded"), and the message when a guide source fails.  Only when it fails keeps the failures; Off shows neither.  The guide\'s status above still says how it went.',
-      ['all', 'problems', 'off'], ['Always', 'Only when it fails', 'Off'], function () { return s.guideNotice === 'off' || s.guideNotice === 'problems' ? s.guideNotice : 'all'; }, function (v) { s.guideNotice = v; save(); }));
+    out = out.concat(also('notices', ['Guide loading notices']));
     return out;
   }
 
@@ -2336,7 +2338,7 @@ var Settings = (function () {
       };
       out.push(it);
     });
-    out.push(head(''));
+    out.push(head('Add shelves'));
     if (src.pin) out.push(action('Pin a category…', 'A category of yours as a shelf of its own.', function () { src.pin(); }));
     out.push(action('Reset to default', src.resetSub || '', function () { UI.confirm('Put these shelves back as they came?', 'Reset', function () { src.reset(); build(); }); }));
     return out;
@@ -2460,7 +2462,7 @@ var Settings = (function () {
        (android/tv Reminders.kt); else the reminder is only a notification, which Google TV doesn't pop up. */
     if (onBox() && Platform.overlay() !== null) out.push(tvOnly(action('Open TiviBro for reminders', 'When TiviBro isn\'t on screen, a reminder can open it on the channel only with Display over other apps allowed for TiviBro.  Press OK to open that setting.',
       function () { if (!Platform.askOverlay()) U.toast(I18n.t('This box has no such setting')); }, function () { return Platform.overlay() ? I18n.t('Allowed') : I18n.t('Not allowed'); })));
-    out.push(toggle('Hold notices during movies', 'Watchlist finds and the like wait while a movie or episode plays full screen, and show when you stop or leave full screen.  Reminders you set still come on time.', function () { return s.holdNotices !== false; }, function (v) { s.holdNotices = v; save(); }));
+    out = out.concat(also('notices', ['Hold notices during movies']));
     // Reminders for your teams' games, from Sports.
     out = out.concat(also('sports', ['Remind me before their games']));
     out.push(head('Watchlist'));
@@ -2561,6 +2563,12 @@ var Settings = (function () {
     var getLook = function (k) { return function () { return typeof Saver !== 'undefined' && Saver.lookOn ? Saver.lookOn(k) : looks()[k] !== false; }; };
     var setLook = function (k) { return function (v) { var o = looks(); o[k] = v; s.saverLooks = o; save(); if (typeof Saver !== 'undefined' && Saver.missing) Saver.footageDo(!v, function () { paint(); }); }; };
     out.push(toggle('Screensaver', 'After a while with no button pressed (never over a video that plays), a moving picture or a slow clock comes on, so an OLED screen doesn\'t wear in.  Any button brings TiviBro back.', function () { return s.saver !== 'off'; }, function (v) { s.saver = v ? 'on' : 'off'; save(); build(); if (!v && typeof Saver !== 'undefined' && Saver.unused) Saver.footage(function () { Saver.footageDo(true); }); }));
+    // Weather under the screensaver's clock (weather.js): its own switch, following Weather by the clock until set.
+    if (s.saver !== 'off') {
+      out.push(toggle('Weather on the screensaver', 'The temperature and the sky under the screensaver\'s clock, from Open-Meteo.', function () { return s.saverWeather != null ? !!s.saverWeather : !!s.weather; },
+        function (v) { s.saverWeather = v; save(); if (v && !s.weatherPlace) weatherPlace(); else Weather.refresh(true, true); }));
+      if ((s.saverWeather != null ? s.saverWeather : s.weather)) out.push(action('Weather for…', 'A town or city, by name.', weatherPlace, function () { var p = s.weatherPlace; return p ? I18n.raw(p.name) : T('Not set'); }));
+    }
     if (s.saver === 'off') return out;
     out.push(choice('Starts after', 'How long without a button press before it comes on.', [2, 5, 10, 15, 30], ['2 minutes', '5 minutes', '10 minutes', '15 minutes', '30 minutes'], function () { return +s.saverAfter || 5; }, function (v) { s.saverAfter = v; save(); }));
     // Just dim the screen (discussion #184): no clock or pictures, only a dark veil, as before the screensaver came in.
@@ -2634,27 +2642,9 @@ var Settings = (function () {
     out.push(head('Start and navigation'));
     out.push(choice('Start screen', 'What TiviBro opens on, and where Back from other screens leads.', ['guide', 'live'], ['Guide', 'Channels screen'],
       function () { return s.startTab === 'live' ? 'live' : 'guide'; }, function (v) { s.startTab = v; save(); Views.buildTabs(); }));
-    // Where the lists open (views.js startGroup): where you left off, the top of the first group, or a group you pick.
-    out.push(choice('Lists open on', 'Where the selection is when TiviBro opens: the group and channel you were on last, the top of the first group, or the top of a group you pick.',
-      ['last', 'first', 'group'], ['Where I left off', 'The first group', 'A group I pick'], function () { return s.openOn === 'first' || s.openOn === 'group' ? s.openOn : 'last'; },
-      function (v) { s.openOn = v; save(); if (v === 'group' && !s.openGroup) pickOpenGroup(); else build(); }));
-    if (s.openOn === 'group') out.push(action('Group to open on', 'TiviBro opens on the top of this group.', pickOpenGroup, function () { var g = s.openGroup && L.groups().filter(function (x) { return x.id === s.openGroup; })[0]; return g ? I18n.raw(g.name) : 'Pick one'; }));
-    out.push(toggle('Channels screen in the menu', s.startTab === 'live' ? 'Always there while TiviBro starts on it.' : 'The plain list of channels, without the guide.  Off, it stays one press away: Green in the guide.',
-      function () { return s.startTab === 'live' || s.channelsTab === true; }, function (v) { if (s.startTab === 'live') { U.toast('TiviBro starts on the Channels screen, so it stays in the menu'); return; } s.channelsTab = v; save(); Views.buildTabs(); }));
     out.push(toggle('Turn on last channel at launch', '', function () { return s.resumeLast; }, function (v) { s.resumeLast = v; save(); }));
-    out.push(toggle('Preview on the Channels screen', 'Plays the channel you rest on.  Turn off on very slow TVs for the snappiest list.', function () { return s.previewPlay; }, function (v) { s.previewPlay = v; save(); }));
-    // Discussion #230: the Channels screen's OK like the Guide's (guideOk).
-    out.push(choice('OK on a channel in the Channels screen', 'Preview first plays it in the window with the first OK and goes fullscreen with the second, as the Guide can.  With Preview on the Channels screen on, the channel you rest on already plays there.',
-      ['full', 'preview'], ['Fullscreen right away', 'Preview first, then fullscreen'], function () { return s.chanOk === 'preview' ? 'preview' : 'full'; }, function (v) { s.chanOk = v; save(); }));
-    // Left and Right as a page up and down, like a satellite box's channel list (remotes without CH +/−, a Fire TV's).
-    out.push(choice('Left and Right in the channel list', 'A page down and up: Right goes a page down, Left a page up, and Left at the top or Back goes to the groups.  Not with the groups as a bar, where they change the group.',
-      ['groups', 'page'], ['Groups and back', 'A page down and up'], function () { return s.chanLR === 'page' ? 'page' : 'groups'; }, function (v) { s.chanLR = v; save(); }));
-    // Discussion #250: the groups as a bar over the channel list (views.js liveLayout), Left and Right change the group.
-    out.push(choice('Channels screen layout', 'As a bar: no group column, so the channels are larger, with the group\'s name over them.  Left and Right change the group, and Back opens the menu bar.',
-      ['columns', 'bar'], ['Groups beside the channels', 'Groups as a bar over the channels'], function () { return s.liveLayout === 'bar' ? 'bar' : 'columns'; }, function (v) { s.liveLayout = v; save(); Views.applyLook(); }));
-    // Discussion #258: on a slow TV, a group's channels (or a category's titles) only when OK is pressed on it.
-    out.push(choice('Show a group\'s channels', 'When you press OK: moving through the groups only moves, for faster scrolling on slow TVs, and OK shows the group.  Categories in Movies and Shows work the same way.',
-      ['move', 'ok'], ['As you move', 'When you press OK'], function () { return s.groupsOnOk ? 'ok' : 'move'; }, function (v) { s.groupsOnOk = v === 'ok'; save(); }));
+    // The Channels screen's own settings live on Channels and groups > Channels screen (channelsScreen).
+    out = out.concat(also('channels', ['Channels screen in the menu', 'Lists open on']));
     out.push(toggle('Press Back twice to exit', 'Then the TV asks whether to exit.', function () { return s.exitTwice; }, function (v) { s.exitTwice = v; save(); }));
     /* Discussion #277: what Search looks through, each on its own.  Yellow on the Movies or Shows home searches just
        that kind (search.js open's filter). */
@@ -2717,26 +2707,64 @@ var Settings = (function () {
       var ls = Logos.status;
       out.push(info('Logo library status', ls.state === 'ready' ? ls.entries + ' names for ' + ls.countries.join(', ') : ls.state === 'loading' ? 'loading' : ls.state === 'error' ? 'not reachable: ' + ls.error : 'off'));
     }
+    out.push(toggle('Show channel numbers', '', function () { return s.showNumbers; }, function (v) { s.showNumbers = v; Store.saveSettings(); relist(); build(); }));
     out.push(choice('Numbers', 'Even width lines up channel numbers and times and keeps the buffer info steady.  Fixed width also crosses the zero.', ['tv', 'even', 'mono'], ['TV font', 'Even width', 'Fixed width, slashed zero'], function () { return s.numFont || 'tv'; }, function (v) { s.numFont = v; Views.applyLook(); save(); }));
     out.push(toggle('Show clock', '', function () { return s.showClock; }, function (v) { s.showClock = v; Views.applyLook(); save(); }));
     out.push(toggle('Show the date with the clock', '', function () { return !!s.clockDate; }, function (v) { s.clockDate = v; UI.clock(); save(); }));
     out.push(choice('Clock', 'How times show everywhere in TiviBro: the guide, the info panel, reminders.  Automatic follows the TV\'s region.', ['auto', '12', '24'], ['Automatic', '12 hours (7:30pm)', '24 hours (19:30)'],
       function () { return s.clock === '12' || s.clock === '24' ? s.clock : 'auto'; }, function (v) { s.clock = v; save(); if (window.Guide && Guide.draw) Guide.draw(); relist(); }));
-    out.push(toggle('Show channel numbers', '', function () { return s.showNumbers; }, function (v) { s.showNumbers = v; Store.saveSettings(); relist(); build(); }));
+    // Weather by the clock (weather.js): TiviBro's clock and the screensaver's, for a place picked by name.
+    out.push(toggle('Weather by the clock', 'Beside the clock and the screensaver\'s clock, from Open-Meteo.', function () { return !!s.weather; },
+      function (v) { s.weather = v; save(); if (v && !s.weatherPlace) weatherPlace(); else { Weather.refresh(true); UI.clock(); } }));
+    if (s.weather) {
+      out.push(action('Weather for…', 'A town or city, by name.', weatherPlace, function () { var p = s.weatherPlace; return p ? I18n.raw(p.name) : T('Not set'); }));
+      out.push(choice('Temperature', 'Automatic follows the TV\'s region.', ['auto', 'f', 'c'], ['Automatic', '°F', '°C'], function () { return s.weatherUnit === 'f' || s.weatherUnit === 'c' ? s.weatherUnit : 'auto'; },
+        function (v) { s.weatherUnit = v; save(); Weather.refresh(true); }));
+    }
     out.push(choice('Info panel stays for', '', [3, 5, 8, 12], ['3 seconds', '5 seconds', '8 seconds', '12 seconds'], function () { return +s.osdTimeout; }, function (v) { s.osdTimeout = v; save(); }));
-    out = out.concat(noticeRows());
+    out.push(head('Notices'));
+    out.push(link('Notifications', T('Everything TiviBro shows by itself, in one place'), 'notices'));
     return out;
   }
-  /* Appearance > Notifications: every switch for the notes TiviBro shows by itself, in one place.  Each one also
-     stays on its own page (the guide's on Guide, the phone's on Phone app and web editor, and so on). */
-  function noticeRows() {
-    var s = S(), out = [head('Notices')];
-    out = out.concat(also('guide', ['Guide loading notices']));
+  /* ---------- Settings > Notifications ----------
+     Every note, alert and question TiviBro shows by itself, on or off in one place, and this is their home: the pages
+     they concern (Guide, Sports, Playlists, Playback, My media, the phone's) link here with each one's value.  What
+     answers something you did ("Saved", "Removed") always shows.  The first few were spread over those pages; the
+     sound converter's notes, channel notes, watchlist finds, missed programmes, new files and show matches in My
+     media, Plex and Jellyfin tips and provider trouble had no switch before (all on, the converter's once a session). */
+  function notices() {
+    var s = S(), out = [];
+    out.push(info('Everything TiviBro shows by itself.  Answers to what you did, like Saved, always show.', ''));
+    out.push(head('While you watch'));
+    out.push(toggle('Hold notices during movies', 'Watchlist finds and the like wait while a movie or episode plays full screen, and show when you stop or leave full screen.  Reminders you set still come on time.', function () { return s.holdNotices !== false; }, function (v) { s.holdNotices = v; save(); }));
+    out.push(choice('Sound converter notes', 'Such as "Dialogue boost: the sound goes through the audio converter".  Once a session: each one the first time only.  The info panel shows a chip while dialogue boost is on.',
+      ['session', 'always', 'off'], ['Once a session', 'Every time', 'Never'], function () { return s.convNotice === 'always' || s.convNotice === 'off' ? s.convNotice : 'session'; }, function (v) { s.convNotice = v; save(); }));
+    out.push(toggle('Channel notes', '"Back on air" when a stalled channel plays again, and when a movie skips a part that won\'t play.', function () { return s.playNotice !== false; }, function (v) { s.playNotice = v; save(); }));
+    out.push(toggle('Ask when a channel is slow to start', 'After 12 seconds without a picture: says what TiviBro has seen, and asks whether to keep trying, start over, try another version or stop.', function () { return s.slowAsk !== false; }, function (v) { s.slowAsk = v; save(); }));
+    out.push(head('Sports'));
+    out.push(toggle('My teams\' scores while watching', 'While you watch another channel full screen, a live game of a team you follow shows its score in a corner of the screen, kept up to date (several take turns).  Not the game you\'re watching (its broadcast has its own), and never over movies, shows, Plex or your own media.',
+      function () { return s.sportsBar !== false; }, function (v) { s.sportsBar = v; save(); }));
+    out.push(toggle('Alerts for my teams', 'A close game near the end asks whether to switch to it, and a final score says so, wherever you are in TiviBro.  Never for the game you\'re watching.',
+      function () { return s.sportsAlerts !== false; }, function (v) { s.sportsAlerts = v; save(); }));
+    out.push(head('Guide and reminders'));
+    out.push(choice('Guide loading notices', 'The small note in the corner while the guide loads ("Loading guide 45%", then "Guide loaded"), and the message when a guide source fails.  Only when it fails keeps the failures; Off shows neither.  The guide\'s status above still says how it went.',
+      ['all', 'problems', 'off'], ['Always', 'Only when it fails', 'Off'], function () { return s.guideNotice === 'off' || s.guideNotice === 'problems' ? s.guideNotice : 'all'; }, function (v) { s.guideNotice = v; save(); }));
+    out.push(toggle('Watchlist finds', 'A note when the watchlist finds something in the guide.  The reminder it sets still comes.', function () { return s.watchNotice !== false; }, function (v) { s.watchNotice = v; save(); }));
+    out.push(toggle('Programmes you missed', 'A reminder\'s programme that ended while TiviBro was closed: watch it from catch-up.', function () { return s.missedNotice !== false; }, function (v) { s.missedNotice = v; save(); }));
+    out = out.concat(also('reminders', ['When a reminder starts']));
+    out.push(head('Libraries'));
     out.push(activityRow());
-    out = out.concat(also('connect', ['Say when changes arrive']));
-    out = out.concat(also('sports', ['Alerts for my teams', 'My teams\' scores while watching']));
-    out = out.concat(also('reminders', ['Hold notices during movies']));
-    out = out.concat(also('playlists', ['Warn before a subscription ends']));
+    out.push(toggle('New files in My media', '"3 new movies" when a library\'s quick look finds files.', function () { return s.mediaNewNotice !== false; }, function (v) { s.mediaNewNotice = v; save(); }));
+    out.push(toggle('Show matches in My media', '"5 shows updated" after details are fetched by themselves.', function () { return s.mediaMatchNotice !== false; }, function (v) { s.mediaMatchNotice = v; save(); }));
+    out.push(toggle('Plex and Jellyfin tips', 'Why a movie plays at a lower quality, such as the server converting it.', function () { return s.serverTips !== false; }, function (v) { s.serverTips = v; save(); }));
+    out.push(head('Your provider and devices'));
+    out.push(choice('Warn before a subscription ends', 'A message on the TV when a playlist\'s subscription ends within this many days, and once it has ended.  Once a day at most.  Your provider has to say when it ends (most Xtream Codes and Stalker providers do).',
+      [0, 1, 3, 7, 14], ['Off', '1 day', '3 days', '7 days', '14 days'],
+      function () { return +s.subWarnDays || 0; },
+      function (v) { s.subWarnDays = v; save(); SubWarn.check(); }));
+    out.push(toggle('Provider trouble', 'A message when your provider stops answering or turns logins away.', function () { return s.provNotice !== false; }, function (v) { s.provNotice = v; save(); }));
+    out.push(toggle('Say when changes arrive', 'A short note on the TV when changes from the web editor are applied, or when settings changed on the phone while TiviBro was closed are made.  Off: they are made quietly.',
+      function () { return s.syncNotice !== false; }, function (v) { s.syncNotice = v; save(); }));
     return out;
   }
   // The corner note while something runs in the background (activity.js): a My media scan, details, a portal's list.
@@ -2745,6 +2773,51 @@ var Settings = (function () {
       function () { return S().activityNotice !== false; }, function (v) { S().activityNotice = v; save(); if (typeof Activity !== 'undefined') Activity.redraw(); });
   }
 
+  /* Channels and groups > Channels screen: the Channels screen's own settings (they were in Appearance > Start and
+     navigation, which links here): whether it's in the menu, where the lists open, its preview, OK, Left and Right,
+     its layout and when a group's channels show. */
+  function channelsScreen(out) {
+    var s = S();
+    // Where the lists open (views.js startGroup): where you left off, the top of the first group, or a group you pick.
+    out.push(choice('Lists open on', 'Where the selection is when TiviBro opens: the group and channel you were on last, the top of the first group, or the top of a group you pick.',
+      ['last', 'first', 'group'], ['Where I left off', 'The first group', 'A group I pick'], function () { return s.openOn === 'first' || s.openOn === 'group' ? s.openOn : 'last'; },
+      function (v) { s.openOn = v; save(); if (v === 'group' && !s.openGroup) pickOpenGroup(); else build(); }));
+    if (s.openOn === 'group') out.push(action('Group to open on', 'TiviBro opens on the top of this group.', pickOpenGroup, function () { var g = s.openGroup && L.groups().filter(function (x) { return x.id === s.openGroup; })[0]; return g ? I18n.raw(g.name) : 'Pick one'; }));
+    out.push(toggle('Channels screen in the menu', s.startTab === 'live' ? 'Always there while TiviBro starts on it.' : 'The plain list of channels, without the guide.  Off, it stays one press away: Green in the guide.',
+      function () { return s.startTab === 'live' || s.channelsTab === true; }, function (v) { if (s.startTab === 'live') { U.toast('TiviBro starts on the Channels screen, so it stays in the menu'); return; } s.channelsTab = v; save(); Views.buildTabs(); }));
+    out.push(toggle('Preview on the Channels screen', 'Plays the channel you rest on.  Turn off on very slow TVs for the snappiest list.', function () { return s.previewPlay; }, function (v) { s.previewPlay = v; save(); }));
+    // Discussion #230: the Channels screen's OK like the Guide's (guideOk).
+    out.push(choice('OK on a channel in the Channels screen', 'Preview first plays it in the window with the first OK and goes fullscreen with the second, as the Guide can.  With Preview on the Channels screen on, the channel you rest on already plays there.',
+      ['full', 'preview'], ['Fullscreen right away', 'Preview first, then fullscreen'], function () { return s.chanOk === 'preview' ? 'preview' : 'full'; }, function (v) { s.chanOk = v; save(); }));
+    // Left and Right as a page up and down, like a satellite box's channel list (remotes without CH +/−, a Fire TV's).
+    out.push(choice('Left and Right in the channel list', 'A page down and up: Right goes a page down, Left a page up, and Left at the top or Back goes to the groups.  Not with the groups as a bar, where they change the group.',
+      ['groups', 'page'], ['Groups and back', 'A page down and up'], function () { return s.chanLR === 'page' ? 'page' : 'groups'; }, function (v) { s.chanLR = v; save(); }));
+    // Discussion #250: the groups as a bar over the channel list (views.js liveLayout), Left and Right change the group.
+    out.push(choice('Channels screen layout', 'As a bar: no group column, so the channels are larger, with the group\'s name over them.  Left and Right change the group, and Back opens the menu bar.',
+      ['columns', 'bar'], ['Groups beside the channels', 'Groups as a bar over the channels'], function () { return s.liveLayout === 'bar' ? 'bar' : 'columns'; }, function (v) { s.liveLayout = v; save(); Views.applyLook(); }));
+    // Discussion #258: on a slow TV, a group's channels (or a category's titles) only when OK is pressed on it.
+    out.push(choice('Show a group\'s channels', 'When you press OK: moving through the groups only moves, for faster scrolling on slow TVs, and OK shows the group.  Categories in Movies and Shows work the same way.',
+      ['move', 'ok'], ['As you move', 'When you press OK'], function () { return s.groupsOnOk ? 'ok' : 'move'; }, function (v) { s.groupsOnOk = v === 'ok'; save(); }));
+    return out;
+  }
+  /* Weather for… (Appearance): a town typed on the TV or the phone, Open-Meteo's places with that name to pick from,
+     and the weather looked up for it at once. */
+  function weatherPlace() {
+    UI.prompt('Weather for', (S().weatherPlace || {}).name || '', function (q) {
+      if (!q.trim()) return;
+      U.toast(T('Looking for {x}…', { x: q.trim() }));
+      Weather.search(q).then(function (list) {
+        if (!list.length) { U.toast(T('No place called {x}.  Try the nearest city.', { x: q.trim() }), 5000); return; }
+        UI.menu('Which one?', list.map(function (p) { return { label: I18n.raw(p.name), sub: I18n.raw([p.area, p.country].filter(Boolean).join(', ')), action: function () {
+          S().weatherPlace = { name: p.name, lat: p.lat, lon: p.lon }; if (S().saverWeather !== true) S().weather = true; save(true);
+          Weather.refresh(true).then(function () { UI.clock(); });
+        } }; }));
+      }, function (e) { U.toast(e && e.message || T('Open-Meteo did not answer'), 6000); });
+    }, T('A town or city, by name.'));
+  }
+  // A release's notes: a line that names where the ones after it apply ("*Everywhere*"), and the first real change.
+  var NOTE_HEAD = /^\*([^*]+)\*$/;
+  function firstNote(r) { return ((r && r.notes) || []).filter(function (n) { return n && !NOTE_HEAD.test(n); })[0] || ''; }
   /* Content filter (filter.js): separate from the PIN, so it comes first. */
   function filterRows(out) {
     var f = Filter.conf();
@@ -2788,7 +2861,7 @@ var Settings = (function () {
     if (!bl.length) out.push(info('Nothing blocked yet', ''));
     else if (bl.length > 3) out.push(page('Blocked groups and channels', 'Select one to unblock it.', 'Blocked', function () { var o = blocked(); return o.length ? o : [info('Nothing blocked yet', '')]; }, function () { return blocked().length + ' ›'; }));
     else bl.forEach(function (x) { out.push(x); });
-    out.push(head(''));
+    out.push(head('Turn off'));
     out.push(action('Remove PIN', 'Turns parental controls off.', function () { Parental.remove(build); }));
     return out;
   }
@@ -2990,8 +3063,7 @@ var Settings = (function () {
     }
     editor(out);
     out.push(head('Notices'));
-    out.push(toggle('Say when changes arrive', 'A short note on the TV when changes from the web editor are applied, or when settings changed on the phone while TiviBro was closed are made.  Off: they are made quietly.',
-      function () { return S().syncNotice !== false; }, function (v) { S().syncNotice = v; save(); }));
+    out = out.concat(also('notices', ['Say when changes arrive']));
     return out;
   }
 
@@ -3067,7 +3139,7 @@ var Settings = (function () {
     if (olderErr) out.push(info('Couldn\'t list them', olderErr));
     else if (!olderCache.length) out.push(info('No earlier releases to go back to', ''));
     olderCache.slice(0, 15).forEach(function (r) {
-      out.push(action('TiviBro ' + r.version + (r.pre ? '  (test version)' : ''), (r.published ? when(Date.parse(r.published)) : '') + (r.notes && r.notes[0] ? '   ·   ' + r.notes[0] : ''), function () {
+      out.push(action('TiviBro ' + r.version + (r.pre ? '  (test version)' : ''), (r.published ? when(Date.parse(r.published)) : '') + (firstNote(r) ? '   ·   ' + firstNote(r) : ''), function () {
         UI.confirm(T('Go back to TiviBro {v}?', { v: r.version }), 'Go back and restart', function () { U.toast(T('Saving your settings, then installing {v}…', { v: r.version }), 6000); Update.rollback(r).catch(function (e) { U.toast(e.message, 8000); }); });
       }, function () { return '›'; }));
     });
@@ -3096,7 +3168,8 @@ var Settings = (function () {
         else if (st.installer === '' && !onBox()) out.push((function (x) { x.attn = true; return x; })(info('Install it from a computer or the Homebrew Channel', 'This TV can\'t install updates by itself (that needs a rooted TV with the Homebrew Channel).  The release page has the IPK and instructions: github.com/' + Update.REPO + '/releases')));
       }
       out.push(page('What\'s new', '', 'What\'s new in ' + r.version, function () {
-        return (r.notes && r.notes.length ? r.notes : ['No notes for this release.']).map(function (n) { return info(n, ''); });
+        // "*Everywhere*", "*LG webOS TVs*" (release-notes.js): where the lines after them apply, as headings.
+        return (r.notes && r.notes.length ? r.notes : ['No notes for this release.']).map(function (n) { var h = NOTE_HEAD.exec(n); return h ? head(h[1]) : info(n, ''); });
       }));
     }
     out.push(head('Options'));
@@ -3166,6 +3239,8 @@ var Settings = (function () {
       L2('Trakt', 'Watched history and lists'),
       info('TiviBro uses Trakt but is not endorsed or certified by Trakt.', ''),
       L2('OpenSubtitles.com', 'Subtitles'),
+      L2('Open-Meteo', 'Weather by the clock, CC BY 4.0'),
+      info('Weather data by Open-Meteo.com (open-meteo.com), under CC BY 4.0.', ''),
       L2('FlixPatrol', 'Top 10s of the streaming services'),
       info('Top 10 data from FlixPatrol (flixpatrol.com), used with their permission.', ''),
       L2('TheIntroDB', 'Skip times'),
@@ -3408,7 +3483,7 @@ var Settings = (function () {
   // The steps above, from Settings > Recording > Format a USB drive.  gb: the page's size words.
   function formatDrive(R, gb) {
     var FS = { exfat: 'exFAT', ntfs: 'NTFS', vfat: 'FAT32', fuseblk: 'NTFS', msdos: 'FAT', ext4: 'ext4' };
-    var name = function (d) { return d.name + '  ·  ' + gb(d.sizeMB) + (d.fs ? '  ·  ' + (FS[d.fs] || d.fs) : ''); };
+    var name = function (d) { return (d.model ? d.model + ' (' + d.name + ')' : d.name + '  ·  ' + gb(d.sizeMB)) + (d.fs ? '  ·  ' + (FS[d.fs] || d.fs) : ''); };
     R.formatInfo().then(function (j) {
       if (!j.can) return U.toast(T('Formatting a drive needs a rooted TV (the Homebrew Channel).'), 7000);
       if (!j.drives.length) return U.toast(T('No USB drive TiviBro can format is plugged in.'), 6000);
@@ -3435,6 +3510,8 @@ var Settings = (function () {
           if (job.status === 'done') UI.menu(I18n.raw(T('Formatted as {x}', { x: FS[f.id] })), [{ label: 'OK', sub: I18n.raw(job.mounted ? T('It\'s ready for recordings and downloads.  If the TV asks whether to browse its files, press Back.') : T('Unplug the drive and plug it back in, so the TV uses it again.')), current: true }]);
           else U.toast(T('Formatting didn\'t finish: {x}', { x: job.error || T('no answer from the helper') }), 8000);
           R.drives().then(build, function () {});
+          // After a failure the helper plugs the drive in again (up to about 25 s): the list once more when it's back.
+          if (job.status === 'failed') setTimeout(function () { R.drives().then(build, function () {}); }, 26000);
         }, function () { if (n < 400) setTimeout(function () { watch(n + 1); }, 3000); });
       }
     }
@@ -3467,7 +3544,7 @@ var Settings = (function () {
     /* A drive with two or more partitions (discussion #199): which one recordings and live pause use.  The list is
        what the helper last said; the first partition is used until one is picked. */
     if (R && R.parts && R.parts.length > 1) out.push(choice(onBox() ? T('Drive') : T('USB drive'), onBox() ? T('Where on the box recordings go: its own storage, a USB drive or an SD card.  In a Movies folder they stay if TiviBro is removed, and Plex or Kodi on the box can see them; live pause then uses TiviBro\'s own folder.') : T('The drive\'s partition recordings and live pause go to.'), R.parts.map(function (d) { return d.name; }),
-      R.parts.map(function (d) { return d.name + (d.freeMB >= 0 ? '  ·  ' + T('{x} free', { x: gb(d.freeMB) }) : ''); }),
+      R.parts.map(function (d) { return (d.model ? d.model + ' (' + d.name + ')' : d.name) + (d.freeMB >= 0 ? '  ·  ' + T('{x} free', { x: gb(d.freeMB) }) : ''); }),
       function () { return R.pick && R.parts.some(function (d) { return d.name === R.pick; }) ? R.pick : R.parts[0].name; },
       function (v) { R.setDrive(v).then(build, function (e) { U.toast(e && e.message || 'No answer from the helper', 6000); }); }));
     // Formatting a drive for recordings and downloads (a rooted TV; on a box, Android's own Settings > Storage does it).
@@ -3519,7 +3596,7 @@ var Settings = (function () {
     return top.concat([page('Fix a problem', 'Channels freeze, no guide, no sound, TiviBro closed or is slow: what to try first.', 'Fix a problem', fixes)].concat(about(),
       [head('Backups'), link('Backups and restore points', 'Everything saved, to put back on this TV or another one.', 'backups')]));
   }
-  var BY_ID = { sports: teamsPage, language: language, playlists: playlists, guide: guide, channels: groups, names: names, reminders: reminders, playback: playback, audio: audioSubs, vod: vodSettings, media: media, servers: serversSection, plex: plexSection, jellyfin: jellyfinSection, keys: apiKeys, remote: remote, recording: recordingPage, look: look, profiles: profilesPage, parental: parental, backups: backups, connect: connect, about: about };
+  var BY_ID = { sports: teamsPage, language: language, playlists: playlists, guide: guide, channels: groups, names: names, reminders: reminders, playback: playback, audio: audioSubs, vod: vodSettings, media: media, servers: serversSection, plex: plexSection, jellyfin: jellyfinSection, keys: apiKeys, remote: remote, recording: recordingPage, look: look, notices: notices, profiles: profilesPage, parental: parental, backups: backups, connect: connect, about: about };
   var SEC_FNS = { playlists: playlistsSection, channels: channelsSection, playback: playbackSection, about: systemSection };
   var FNS = SECTIONS.map(function (x) { return SEC_FNS[x[0]] || BY_ID[x[0]]; });
   // An old section that is now a page: its section, and the row's place in it (or -1).
@@ -3721,20 +3798,27 @@ var Settings = (function () {
   }
   // A note's first sentence (sentences end with ".  "), for under the name.
   function brief(t) { t = String(t || ''); var i = t.indexOf('.  '); return i > 0 && i < t.length - 3 ? t.slice(0, i + 1) : t; }
+  /* A logo that failed is left out of later previews (lpDead, for the session), and the same preview is shown again
+     rather than built anew while nothing in it changed (lpKept): the page is drawn again as the guide loads, and each
+     new preview asked for its logos again, so one that wouldn't load flickered on and off (discussion #36, ich0x). */
+  var lpDead = {}, lpKept = null;
   /* Logo library style's preview, in the panel beside the page: a few of your channels in each style, the one
      chosen marked, on the guide's own background.  Their logos load from the projects as the row is focused. */
   function logoPreview() {
     var ch = Logos.samples(L.channels(L.ALL), 4), names = { clean: 'Cleaned up', colour: 'Cleaned up, in colour', set: 'Matching set', original: 'Original logos' };
     if (!ch.length) return U.el('p', 'lp-none', T(Logos.ready ? 'None of your channels is in the library yet.' : 'The preview shows once the library has loaded.'));
+    var sig = Logos.style() + '|' + ch.map(function (c) { return c.k; }).join();
+    if (lpKept && lpKept._sig === sig) return lpKept;
     var box = U.el('div', 'logo-prev');
+    box._sig = sig; lpKept = box;
     Logos.STYLES.forEach(function (st) {
       var line = U.el('div', 'lp-line' + (st === Logos.style() ? ' on' : ''));
       line.appendChild(U.el('div', 'lp-name', T(names[st])));
       var strip = U.el('div', 'lp-strip');
       ch.forEach(function (c) {
         var u = Logos.urlOf(Logos.match(c), st), im = U.el('img');
-        im.onerror = function () { if (!Net.retryImage(this)) this.style.visibility = 'hidden'; };
-        if (u) im.src = u; else im.style.visibility = 'hidden';
+        im.onerror = function () { if (!Net.retryImage(this)) { lpDead[u] = 1; this.style.visibility = 'hidden'; } };
+        if (u && !lpDead[u]) im.src = u; else im.style.visibility = 'hidden';
         strip.appendChild(im);
       });
       line.appendChild(strip); box.appendChild(line);
@@ -4008,7 +4092,7 @@ var Settings = (function () {
      (sections() sends each one's group): the same places everywhere.  A section no group names goes in the last. */
   var GROUPS = [['Watching', ['guide', 'sports', 'reminders', 'playback', 'audio', 'recording']],
     ['Library', ['servers', 'playlists', 'channels', 'names', 'vod', 'media', 'plex', 'jellyfin']],
-    ['Personal', ['profiles', 'parental', 'look', 'remote', 'language']],
+    ['Personal', ['profiles', 'parental', 'look', 'notices', 'remote', 'language']],
     ['System', ['connect', 'keys', 'backups', 'about']]];
   // A group's name in the viewer's language (written out so the text finder sees each one).
   function groupName(g) { return [T('Watching'), T('Library'), T('Personal'), T('System')][g] || T(GROUPS[g][0]); }
@@ -4021,7 +4105,7 @@ var Settings = (function () {
   }
   var TILE_ICON = { guide: 'guide', sports: 'sports', playback: 'play', audio: 'audio', recording: 'rec', reminders: 'bell', vod: 'movies', media: 'media',
     // Everything else: small cards with an icon too, so they don't read as tags (discussion #36).
-    language: 'globe', playlists: 'list', connect: 'phone', channels: 'grid', names: 'text', remote: 'remote', parental: 'lock', look: 'palette', keys: 'key', backups: 'box', about: 'gear', plex: 'server', jellyfin: 'server', servers: 'servers', profiles: 'person' };
+    language: 'globe', playlists: 'list', connect: 'phone', channels: 'grid', names: 'text', remote: 'remote', parental: 'lock', look: 'palette', notices: 'note', keys: 'key', backups: 'box', about: 'gear', plex: 'server', jellyfin: 'server', servers: 'servers', profiles: 'person' };
   /* Each tile's line icon (inline SVG on a 24 grid, drawn in the tile colour), the same shapes as the side menu's
      where there's one.  They were CSS boxes before, and four of them came out as plain squares. */
   var TILE_SVG = {
@@ -4035,6 +4119,7 @@ var Settings = (function () {
     text: '<path d="M4 7V5h16v2M12 5v14M9 19h6"/>',
     remote: '<rect x="7" y="2" width="10" height="20" rx="4"/><circle cx="12" cy="8" r="2"/><path d="M10 14h4M10 17h4"/>',
     lock: '<rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
+    note: '<path d="M4 5h16v11H9l-5 4z"/><path d="M8 9h8M8 12h5"/>',
     palette: '<path d="M12 3a9 9 0 1 0 0 18c1.5 0 2-1 2-2s-1-1.5-1-2.5S14 15 15 15h2a4 4 0 0 0 4-4c0-4.4-4-8-9-8z"/><circle cx="7.5" cy="11" r="1"/><circle cx="10" cy="7" r="1"/><circle cx="15" cy="7.5" r="1"/>',
     key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/>',
     box: '<path d="M4 7h16v13H4zM3 4h18v3H3zM10 11h4"/>',

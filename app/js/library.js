@@ -143,6 +143,48 @@ var Library = (function () {
     return d;
   }
 
+  // The edits that hold channel keys (carryEdits).
+  var CHAN_MAPS = /^(hiddenChannels|ruleHid|ruleKeep|renames|watch|blockedChannels|epgMap|noGuide|display|streamFmt|engineFor|volumeFor|recentAt|watchDay|versionLinks)(@|$)/;
+  var CHAN_LISTS = /^(recent|recentPin|favs)(@|$)/, GROUP_HELD = /^(groupAdd|chanOrder|groupRemove)(@|$)/;
+  /* After a reload, your edits on a channel whose key is gone move to its new key (issue #342: the provider gave its
+     channels new ids when it added some, and hand-picked guide links and your own groups' channels were lost).  A
+     key moves only to the one channel that is new in this list, with the same name in a group of the same name.
+     Only the fields that hold channel keys change: an Xtream group's id looks like a channel's ('x' and a number).
+     Returns how many channels moved. */
+  function carryEdits(before, now) {
+    var had = {}, gOld = {}, gNew = {}, fresh = {}, here = {}, map = {}, n = 0, i, c, k;
+    (before.groups || []).forEach(function (g) { gOld[g.id] = g.name; });
+    (now.groups || []).forEach(function (g) { gNew[g.id] = g.name; });
+    for (i = 0; i < before.channels.length; i++) had[before.channels[i].k] = before.channels[i];
+    for (i = 0; i < now.channels.length; i++) {
+      c = now.channels[i]; here[c.k] = 1;
+      if (had[c.k]) continue;
+      var nk = nameKey(c.n, gNew[c.g]);
+      fresh[nk] = fresh[nk] ? -1 : c.k;               // -1: two new channels alike, so neither is sure
+    }
+    for (k in had) {
+      if (here[k]) continue;
+      var to = fresh[nameKey(had[k].n, gOld[had[k].g])];
+      if (to && to !== -1) { map[k] = to; n++; }
+    }
+    if (!n) return 0;
+    var E0 = Store.edits, one = function (x) { return typeof x === 'string' && map[x] ? map[x] : x; };
+    var keys = function (o) { var out = {}; for (var x in o) out[one(x)] = o[x]; return out; };
+    Object.keys(E0).forEach(function (f) {
+      var v = E0[f];
+      if (!v || typeof v !== 'object') { if (/^last(@|$)/.test(f)) E0[f] = one(v); return; }
+      if (CHAN_MAPS.test(f)) { v = keys(v); if (/^versionLinks/.test(f)) for (var x in v) if (Array.isArray(v[x])) v[x] = v[x].map(one); E0[f] = v; }
+      else if (CHAN_LISTS.test(f) && Array.isArray(v)) E0[f] = v.map(one);
+      else if (GROUP_HELD.test(f)) for (var g in v) v[g] = Array.isArray(v[g]) ? v[g].map(one) : v[g] && typeof v[g] === 'object' ? keys(v[g]) : v[g];
+      else if (f === 'custom' && Array.isArray(v)) v.forEach(function (cg) { if (cg && Array.isArray(cg.items)) cg.items = cg.items.map(one); });
+      else if (f === 'reminders' && Array.isArray(v)) v.forEach(function (r) { if (r) r.k = one(r.k); });
+    });
+    Store.saveEdits();
+    Log.info('library', 'Edits on ' + n + ' channels moved to their new ids after the reload (the provider changed them)');
+    return n;
+  }
+  function nameKey(name, group) { return String(name || '').toLowerCase().replace(/\s+/g, ' ').trim() + '|' + String(group || '').toLowerCase().trim(); }
+
   /* The content filter (filter.js) takes its channels and groups out here, so nothing past this point
      ever sees them.  raw keeps the whole list for when the filter changes. */
   var raw = null;
@@ -154,6 +196,7 @@ var Library = (function () {
     if (typeof PlRules !== 'undefined' && Store.playlist) PlRules.apply(Store.playlist, d);
     main = d;
     d = merged(d);
+    if (raw && raw !== d) carryEdits(raw, d);
     raw = d;
     fixIds(d.channels);
     if (typeof Filter !== 'undefined') d = Filter.apply(d);
@@ -206,7 +249,12 @@ var Library = (function () {
       Store.saveEdits();
     } catch (err) { Log.warn('library', 'Could not track new groups: ' + err.message); }
   }
-  function dirty() { groupCache.clear(); evCache = null; newCache = null; inShown = null; kidKeys = null; mixCache = {}; offMemo = {}; if (typeof Teams !== 'undefined') Teams.dirty(); }
+  // Something shown changed: every cache of what is shown goes, and the guide matches channels you unhid (Epg).
+  function dirty() {
+    groupCache.clear(); evCache = null; newCache = null; inShown = null; kidKeys = null; mixCache = {}; offMemo = {};
+    if (typeof Teams !== 'undefined') Teams.dirty();
+    if (typeof Epg !== 'undefined' && Epg.shownChanged) Epg.shownChanged();
+  }
 
   /* A Kids profile (profiles.js): only the groups picked for it, its own Favorites and Recent, and All channels made of
      those.  Everything else (the provider's other groups, Events by time, Recently added, other playlists' headings)
@@ -478,7 +526,7 @@ var Library = (function () {
     var later = [];
     if (typeof Teams !== 'undefined' && Teams.groupOn()) { var tn = Teams.list().length; (tn ? out : later).push({ id: TEAMS, name: T('My teams'), count: tn }); }
     if (typeof Movies !== 'undefined' && Movies.groupOn()) { var mn = Movies.list().length; (mn ? out : later).push({ id: MOVIES, name: T('Movies on now'), count: mn }); }
-    if (s.showRecent && e.recent.length) out.push({ id: RECENT, name: T('Recent'), count: e.recent.length });
+    if (s.showRecent && (e.recent.length || recentPins().length)) out.push({ id: RECENT, name: T('Recent'), count: recentKeys().length });
     var fresh = newList().length;
     if (fresh) out.push({ id: NEW, name: T('Recently added'), count: fresh });
     var evs = (Events.groupOnAny ? Events.groupOnAny() : Events.groupOn()) ? eventList().length : 0;
@@ -538,7 +586,7 @@ var Library = (function () {
     var e = E(), showHidden = withHidden || S().showHidden, list;
     var sortable = false;
     if (gid === RECENT) {
-      list = e.recent.map(function (k) { return byKey.get(k); }).filter(Boolean);
+      list = recentKeys().map(function (k) { return byKey.get(k); }).filter(Boolean);
     } else if (isCustom(gid)) {
       var g = custom(gid);
       var gOff = mixOffIds('groups');
@@ -780,15 +828,64 @@ var Library = (function () {
     if (Store.incognito && Store.incognito()) return;     // incognito: Recent stays as it was
     var r = E().recent.filter(function (x) { return x !== k; });
     r.unshift(k);
-    E().recent = r.slice(0, S().recentCount || 20);
+    var e = E(), keep = r.slice(0, S().recentCount || 20), at = e.recentAt || (e.recentAt = {}), was = {};
+    at[k] = Date.now();
+    keep.forEach(function (x) { was[x] = 1; });
+    Object.keys(at).forEach(function (x) { if (!was[x]) delete at[x]; });      // only the channels still in Recent
+    e.recent = keep;
     groupCache.delete(RECENT);
     Store.saveEdits();
   }
+  /* ---------- Recent: pins, when each was watched, time this week, and what the list shows ----------
+     recentPin: up to three channels that always lead Recent (the strip while watching and the Recent group),
+     pinned or unpinned with Hold OK.  recentAt: when each recent channel was last watched.  watchDay: seconds
+     watched per channel per day (a day is its number since 1970, local time), the last 7 days only, for "this
+     week" and Most watched.  All three are per profile, as Recent is (store.js PERSON). */
+  var PIN_MAX = 3, recentMode = 'all';
+  function recentPins() { var p = E().recentPin; return Array.isArray(p) ? p : []; }
+  function dayNo(t) { var d = new Date(t); return Math.floor((t - d.getTimezoneOffset() * 60000) / 864e5); }
+  function weekSecs(k) {
+    var m = (E().watchDay || {})[k], from = dayNo(Date.now()) - 6, n = 0;
+    if (m) Object.keys(m).forEach(function (d) { if (+d >= from) n += m[d]; });
+    return n;
+  }
+  // The Recent group's channel keys, pinned first, by what it shows now (setRecentMode).
+  function recentKeys() {
+    var e = E(), pins = recentPins(), at = e.recentAt || {}, now = Date.now();
+    var rest = e.recent.filter(function (k) { return pins.indexOf(k) < 0; });
+    if (recentMode === 'today') { var d0 = new Date(); d0.setHours(0, 0, 0, 0); rest = rest.filter(function (k) { return (at[k] || 0) >= d0.getTime(); }); }
+    else if (recentMode === 'week') rest = rest.filter(function (k) { return (at[k] || 0) >= now - 7 * 864e5; });
+    else if (recentMode === 'most') rest = rest.filter(function (k) { return weekSecs(k) > 0; }).sort(function (a, b) { return weekSecs(b) - weekSecs(a); });
+    return pins.concat(rest);
+  }
+  // 'all', 'today', 'week' or 'most' (Most watched this week): what the Recent group shows.  Not saved.
+  function setRecentMode(m) { recentMode = ['today', 'week', 'most'].indexOf(m) >= 0 ? m : 'all'; groupCache.delete(RECENT); }
+  function pinRecent(k, on) {
+    var pins = recentPins().filter(function (x) { return x !== k; });
+    if (on) { if (pins.length >= PIN_MAX) return false; pins.push(k); }
+    E().recentPin = pins; groupCache.delete(RECENT); Store.saveEdits();
+    return true;
+  }
+  function dropRecent(k) {
+    var e = E();
+    e.recent = e.recent.filter(function (x) { return x !== k; });
+    e.recentPin = recentPins().filter(function (x) { return x !== k; });
+    if (e.recentAt) delete e.recentAt[k];
+    groupCache.delete(RECENT); Store.saveEdits();
+  }
+  function clearRecent() { var e = E(); e.recent = []; e.recentAt = {}; groupCache.delete(RECENT); Store.saveEdits(); }
+  // What Recent says about a channel: { at: last watched (ms, 0 if not known), week: seconds this week, pinned }.
+  function recentInfo(k) { return { at: (E().recentAt || {})[k] || 0, week: weekSecs(k), pinned: recentPins().indexOf(k) >= 0 }; }
   // Watch time is counted every few seconds but written at most once a minute.
   var watchSaved = 0;
   function addWatch(k, sec) {
-    E().watch[k] = (E().watch[k] || 0) + sec;
-    if (Date.now() - watchSaved > 60000) { watchSaved = Date.now(); Store.saveEdits(); }
+    var e = E();
+    e.watch[k] = (e.watch[k] || 0) + sec;
+    // Today's share too, and days older than a week go.
+    var wd = e.watchDay || (e.watchDay = {}), m = wd[k] || (wd[k] = {}), d = dayNo(Date.now());
+    m[d] = (m[d] || 0) + sec;
+    Object.keys(m).forEach(function (x) { if (+x < d - 6) delete m[x]; });
+    if (Date.now() - watchSaved > 60000) { watchSaved = Date.now(); Object.keys(wd).forEach(function (x) { if (!Object.keys(wd[x]).some(function (y) { return +y >= d - 6; })) delete wd[x]; }); Store.saveEdits(); }
   }
   function isBlocked(c) { var e = E(); return !!(c && (e.blockedChannels[c.k] || e.blockedGroups[c.g])); }
   function block(kind, id, on) { var m = kind === 'group' ? E().blockedGroups : E().blockedChannels; if (on) m[id] = 1; else delete m[id]; commit(); }
@@ -821,7 +918,7 @@ var Library = (function () {
   }
 
   return {
-    kidOk: kidOk, hideChannels: hideChannels, isHidden: isHidden, refilter: refilter, get raw() { return raw; }, idle: idle, ALL: ALL, RECENT: RECENT, FAV: FAV, EVENTS: EVENTS, NEW: NEW, TEAMS: TEAMS, MOVIES: MOVIES, set: set, isNew: isNew, isVirtual: isVirtual, canReorder: canReorder, resetOrder: resetOrder, hasOwnOrder: hasOwnOrder, isFav: isFav, toggleFav: toggleFav, touchRecent: touchRecent, addWatch: addWatch,
+    kidOk: kidOk, hideChannels: hideChannels, isHidden: isHidden, refilter: refilter, get raw() { return raw; }, idle: idle, ALL: ALL, RECENT: RECENT, FAV: FAV, EVENTS: EVENTS, NEW: NEW, TEAMS: TEAMS, MOVIES: MOVIES, set: set, isNew: isNew, isVirtual: isVirtual, canReorder: canReorder, resetOrder: resetOrder, hasOwnOrder: hasOwnOrder, isFav: isFav, toggleFav: toggleFav, touchRecent: touchRecent, addWatch: addWatch, recentPins: recentPins, pinRecent: pinRecent, dropRecent: dropRecent, clearRecent: clearRecent, recentInfo: recentInfo, setRecentMode: setRecentMode, get recentMode() { return recentMode; }, PIN_MAX: PIN_MAX,
     shownAnywhere: shownAnywhere, isBlocked: isBlocked, block: block, get data() { return data; }, dirty: dirty, name: name, groups: groups, channels: channels, groupName: groupName,
     noGuide: noGuide, setNoGuide: setNoGuide, isCustom: isCustom, customGroups: function () { return E().custom; }, find: find, count: count, sample: sample,
     hideChannel: hideChannel, hideGroup: hideGroup, renameChannel: renameChannel,

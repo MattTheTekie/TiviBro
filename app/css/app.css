@@ -67,6 +67,15 @@ body.nums-mono,body.nums-mono input{font-family:"TiviBro Mono Digits","LG Smart 
 .row .pbar{height:4px;background:var(--line);border-radius:2px;margin-top:5px;overflow:hidden}
 .row .pbar i{display:block;height:100%;background:var(--muted)}
 .row .tag{font-size:19px;color:var(--muted);flex:none}
+/* Recent: when each was last watched and its time this week, at the right of the row; the chips in the column
+   title say what the group shows (All, Today, This week, Most watched). */
+.row .rwhen{flex:none;font-size:17px;color:var(--muted);white-space:nowrap;margin-left:8px}
+.row.sel .rwhen{color:inherit;opacity:.8}
+.rmodes{display:inline-flex;gap:8px;margin-left:18px;vertical-align:2px}
+.rmode{font-size:16px;font-weight:600;padding:3px 12px;border-radius:999px;border:1.5px solid var(--line);color:var(--muted);cursor:pointer}
+.rmode.on{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.in-recent{margin-top:10px;font-size:20px;color:var(--text)}
+.in-recent.dim{margin-top:4px;font-size:17px;color:var(--muted)}
 .row.playing .name::before{content:"";display:inline-block;width:12px;height:12px;border-radius:50%;background:var(--accent);margin-right:12px;vertical-align:2px}
 /* On the highlighted row the accent is the background: the dot in the highlight's text colour so it shows. */
 .vlist.active .row.sel.playing .name::before{background:var(--on-accent)}
@@ -122,13 +131,13 @@ body.full .vid-error{left:50%;right:auto;bottom:auto;top:40%;transform:translate
   background:rgba(11,14,26,.92);border:2px solid var(--line);font-size:30px;line-height:1.4;text-align:center}
 
 /* fullscreen OSD */
-.osd{position:absolute;left:0;right:0;bottom:0;z-index:6;padding:40px 80px 56px;background:linear-gradient(transparent,rgba(7,9,18,.92) 40%)}
+.osd{position:absolute;left:0;right:0;bottom:0;z-index:6;padding:28px 80px 40px;background:linear-gradient(transparent,rgba(7,9,18,.92) 40%)}
 .osd-top{display:flex;align-items:baseline;gap:24px}
 /* The channel's logo before its number and name (discussion #239; Settings > Playback can turn it off). */
-.osd-chlogo{align-self:center;height:88px;max-width:190px;object-fit:contain;border-radius:14px;padding:8px;background:rgba(255,255,255,.07)}
+.osd-chlogo{align-self:center;height:72px;max-width:190px;object-fit:contain;border-radius:14px;padding:8px;background:rgba(255,255,255,.07)}
 /* Watched live (views.js osdLive): LIVE by the channel, the programme's name large, its times either side of the bar,
    and Up next as a card on the right. */
-.osd-live{display:none;align-self:center;padding:3px 12px;border-radius:7px;background:var(--air);color:#fff;font-size:18px;font-weight:800;letter-spacing:1px}
+.osd-live{display:none;align-self:baseline;position:relative;top:-4px;padding:3px 12px;border-radius:7px;background:var(--air);color:#fff;font-size:18px;font-weight:800;letter-spacing:1px}
 .osd.live .osd-live{display:inline-block}
 .osd-barrow{display:flex;align-items:center;gap:18px;margin-top:12px}
 .osd-barrow .bar{flex:1;margin-top:0!important}
@@ -141,11 +150,25 @@ body.full .vid-error{left:50%;right:auto;bottom:auto;top:40%;transform:translate
 .osd.live .osd-next:empty{display:none}
 .osd-next small{display:block;font-size:17px;font-weight:700;letter-spacing:1.4px;color:var(--muted);text-transform:uppercase}
 .osd-next b{display:block;font-size:26px;font-weight:700;margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* The programme's poster (TMDB, as in the guide) inside the Up next card, left of its name.  The taller card sits on
+   the programme row's bottom and reaches up beside the top row (which keeps it room), so the panel stays as short as
+   without a poster. */
+.osd-lposter{display:none}
+.osd.live .osd-lposter{display:block;position:absolute;z-index:1;right:444px;bottom:16px;width:80px;height:120px;object-fit:cover;border-radius:10px;background:rgba(255,255,255,.06)}
+.osd.live .osd-lposter.hidden{display:none}
+.osd.live.has-lposter .osd-prog{padding-right:580px}
+.osd.live.has-lposter .osd-top{padding-right:580px}
+.osd.live.has-lposter .osd-next{top:auto;bottom:0;-webkit-transform:none;transform:none;width:540px;min-height:152px;padding:14px 22px 14px 116px;display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column;-webkit-justify-content:center;justify-content:center}
+/* Dialogue boost, night mode or even volume on: a small chip beside the group, and in the number shown while zapping. */
+.osd-fx{display:inline-flex;align-items:center;gap:8px;align-self:center;padding:4px 14px 4px 10px;border-radius:999px;border:2px solid rgba(91,140,255,.55);color:#cddcff;font-size:18px;font-weight:700;white-space:nowrap}
+.osd-fx.hidden{display:none}
+.osd-fx svg{width:22px;height:18px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round}
+.zapnum .osd-fx{margin-left:22px;vertical-align:middle;position:relative;top:-8px}
 .osd-num{font-size:40px;color:var(--accent-text);font-variant-numeric:tabular-nums}
 .osd-name{font-size:44px;font-weight:700}
 .osd-logo{display:block;max-width:560px;max-height:110px;margin-bottom:6px;filter:drop-shadow(0 4px 16px rgba(0,0,0,.7))}
 .osd-group{font-size:24px;color:var(--muted)}
-.osd-prog{margin-top:14px;position:relative}
+.osd-prog{margin-top:10px;position:relative}
 /* Seek previews (seekprev.js): the movie at the time being sought, over the bar */
 .seekprev{position:absolute;bottom:200px;width:328px;transform:translateX(-50%);padding:4px;border-radius:14px;background:rgba(7,9,18,.92);box-shadow:0 10px 30px rgba(0,0,0,.6);pointer-events:none;z-index:2}
 .seekprev-pic{display:block;width:320px;height:180px;object-fit:cover;border-radius:10px;background:#000;opacity:0;transition:opacity 160ms ease}
@@ -181,6 +204,22 @@ body.full .vid-error{left:50%;right:auto;bottom:auto;top:40%;transform:translate
 .osd.more .osd-more{display:block}
 .osd-more .om-meta{font-size:22px;color:var(--accent);margin-bottom:6px}
 .osd-more .om-desc{font-size:24px;line-height:1.4;color:var(--text);opacity:.9;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:5;overflow:hidden}
+/* The quick actions under the full panel (views.js osdActs): slim pills outlined like the Up next card, the lit one
+   filled.  They take the place of the button hints, all but "▼ Recent channels" at the end of the row. */
+.osd-acts{display:none;align-items:center;gap:12px;margin-top:24px;overflow:hidden}
+.osd.more .osd-acts{display:-webkit-flex;display:flex}
+.osd.more .osd-acts:not(.all){display:-webkit-flex;display:flex;gap:12px}
+.osd.more .osd-acts:empty{display:none}
+.osd.more .osd-acts.all{display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;gap:12px}
+.osd.more.has-acts .osd-keys{display:none}
+.osd.more.has-acts .om-desc{-webkit-line-clamp:3}
+.oa-p{-webkit-flex:none;flex:none;display:-webkit-flex;display:flex;align-items:center;gap:12px;height:56px;padding:0 24px 0 20px;border-radius:28px;background:rgba(20,26,46,.82);border:2px solid var(--line);color:var(--text);font-size:20px;font-weight:600;white-space:nowrap}
+.oa-p .qico{width:22px;height:22px;stroke-width:2}
+.oa-p[data-id="rec"] .qico circle+circle{fill:var(--air);stroke:none}
+.oa-p .v{font-weight:500;color:var(--muted)}
+.oa-p.focus{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.oa-p.focus .v{color:var(--on-accent-dim)}
+.oa-hint{margin-left:auto;padding-left:24px;font-size:20px;color:var(--muted);white-space:pre}
 .osd .bar{height:6px;background:rgba(255,255,255,.18);border-radius:3px;margin-top:12px;width:auto;overflow:hidden}
 .osd .bar i{display:block;height:100%;background:var(--accent2)}
 .osd.vod .bar{width:auto;height:8px;border-radius:4px}
@@ -568,7 +607,7 @@ body.dimpast .gp.past{color:var(--dim)}
 .guide-body.empty::after{content:attr(data-empty);position:absolute;top:120px;left:0;right:0;text-align:center;color:var(--muted);font-size:30px}
 
 /* fullscreen button legend */
-.osd-keys{display:flex;flex-wrap:wrap;gap:12px 34px;margin-top:22px;font-size:22px;color:var(--muted)}
+.osd-keys{display:flex;flex-wrap:wrap;gap:12px 34px;margin-top:16px;font-size:22px;color:var(--muted)}
 .osd-keys b{display:inline-block;width:18px;height:18px;border-radius:50%;margin-right:10px;vertical-align:-2px}
 /* pointer (Magic Remote) */
 body.pointer .clickable,body.pointer .tab,body.pointer .row,body.pointer .opt,body.pointer .mi,body.pointer .grow,body.pointer .btn,body.pointer .set-nav>div{cursor:pointer}
@@ -586,11 +625,15 @@ body.nav-open #viewLive .col.groups{visibility:hidden}
 body.nav-hidden .sidenav,body.full .sidenav{visibility:hidden}
 .sidenav .brand{display:flex;align-items:center;gap:18px;padding:0 0 0 43px;height:56px;font-size:32px;font-weight:700;white-space:nowrap;margin-bottom:28px}
 .sidenav .brand .mark{width:44px;height:38px;object-fit:contain;flex:none;margin-left:-13px}
-.loadbrand{display:block;height:220px;margin:0 auto 40px}
+/* The launch picture over everything from the first frame (index.html), taken off by app.js uncover(). */
+#bootCover{position:fixed;left:0;top:0;width:100%;height:100%;z-index:2147483000;background:#000}
+/* The logo cut from the launch picture (img/splash-logo.png), exactly where splash.png has it, on the cover and the
+   loading screen alike: from the TV's launch image to TiviBro's lists, nothing moves (discussion #36). */
+.loadlogo{position:fixed;left:330px;top:382px;width:1260px;height:316px}
 /* The loading screen (app.js loading): the logo, large, and its line centred on the whole screen, on black like the
    launch image (img/splash.png) before it. */
-.setup.loadscreen{background:#000;padding:0;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center}
-.setup.loadscreen p.lead{margin:0 auto;max-width:1300px}
+.setup.loadscreen{background:#000;padding:0;display:block;text-align:center}
+.setup.loadscreen p.lead{position:fixed;left:0;right:0;top:760px;margin:0 auto;max-width:1300px}
 .sidenav .tabs{display:flex;flex-direction:column;gap:6px;flex:0 1 auto;min-height:0;overflow:hidden;position:relative}
 /* More screens than fit: the list scrolls with the focus (views.js navScroll), and fades at an edge with more past it. */
 .sidenav .tabs.more-up{-webkit-mask-image:linear-gradient(transparent,#000 46px);mask-image:linear-gradient(transparent,#000 46px)}
@@ -788,6 +831,82 @@ body:not(.nav-hidden) #viewGuide .guide-groups{left:96px}
 /* The channel playing: a ▶ before its name, in the theme's colour.  Not an outline, which read as the selection. */
 .qp-ch.on .nm::before{content:"\25B6  ";color:var(--accent-text);font-size:.8em}
 .qp-ch.on.focus .nm::before{color:var(--on-accent)}
+/* The recent strip while watching (views.js openStrip): a row of cards over the bottom of the picture, the
+   highlighted one lifted with an accent edge; "All recent" a dashed tile at the end. */
+.rstrip .rs-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:18px}
+.rs-title{font-size:30px;font-weight:800}
+.rs-hint{font-size:20px;color:var(--muted)}
+.rs-row{display:flex;gap:20px;align-items:stretch;margin-bottom:22px}
+.rs-card{width:250px;flex:none;border-radius:14px;padding:16px;display:flex;flex-direction:column;gap:8px;background:rgba(20,26,46,.88);border:3px solid transparent;overflow:hidden;transition:transform .12s ease}
+.rs-card.focus{background:var(--raised);border-color:var(--accent);transform:translateY(-10px);box-shadow:0 14px 34px rgba(0,0,0,.55)}
+.rs-top{display:flex;align-items:center;gap:10px;height:40px}
+.rs-logo{height:40px;width:auto;max-width:96px;object-fit:contain}
+.rs-init{display:inline-flex;align-items:center;justify-content:center;width:64px;border-radius:8px;background:rgba(255,255,255,.08);font-size:16px;font-weight:800}
+.rs-num{font-size:18px;color:var(--muted);font-variant-numeric:tabular-nums}
+.rs-badge{margin-left:auto;font-size:14px;font-weight:800;letter-spacing:.8px;text-transform:uppercase;padding:3px 8px;border-radius:6px;background:rgba(91,140,255,.18);color:#b9ccff}
+.rs-name{font-size:22px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs-prog{font-size:19px;color:var(--text);opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rs-bar{height:4px;border-radius:2px;background:rgba(255,255,255,.16);overflow:hidden}
+.rs-bar i{display:block;height:100%;background:var(--accent)}
+.rs-card.focus .rs-bar i{background:var(--accent2)}
+.rs-meta{font-size:16px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-height:20px}
+.rs-all{width:140px;align-items:center;justify-content:center;text-align:center;background:none;border:2px dashed var(--line);color:var(--muted);font-size:18px;font-weight:600}
+.rs-all .qico{width:28px;height:28px}
+.rs-all.focus{border:3px solid var(--accent);color:var(--text)}
+.rs-keys{white-space:pre}
+.rs-empty{flex:1;align-self:center;font-size:22px;color:var(--muted)}
+/* All recent channels (views.js openGrid): the highlighted channel's programme in full at the top (rg-hero), then
+   the cards, four across and three down, on a solid ground.  The cards are outlined like the info panel's Up next
+   card, the highlighted one filled, the one playing outlined in cyan; kind chips use the guide's colours. */
+.rgrid{position:absolute;top:0;right:0;bottom:0;left:0;z-index:8;padding:48px 80px 40px;background:var(--ink);display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column}
+.rgrid.hidden{display:none}
+.rg-hero{display:-webkit-flex;display:flex;gap:40px;height:290px}
+.rg-main{-webkit-flex:1;flex:1;min-width:0;display:-webkit-flex;display:flex;-webkit-flex-direction:column;flex-direction:column}
+.rg-head{display:-webkit-flex;display:flex;align-items:center;gap:16px}
+.rg-title{font-size:18px;font-weight:700;letter-spacing:2px;color:var(--muted);text-transform:uppercase}
+.rg-hint{font-size:18px;color:var(--dim);white-space:pre}
+.rg-who{display:-webkit-flex;display:flex;align-items:center;gap:18px;margin-top:22px}
+.rg-wt{min-width:0}
+.rg-hch{font-size:22px;font-weight:600;color:var(--muted);white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.rg-htitle{font-size:46px;font-weight:800;line-height:1.1;margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rg-meta{display:-webkit-flex;display:flex;align-items:center;gap:14px;margin-top:16px;font-size:20px;color:var(--muted);white-space:pre}
+.rg-desc{font-size:21px;line-height:1.45;color:var(--text);opacity:.8;margin-top:12px;max-width:1040px;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
+.rg-hbar{display:-webkit-flex;display:flex;align-items:center;gap:16px;margin-top:auto;font-size:18px;color:var(--muted)}
+.rg-hbar .rg-bar{-webkit-flex:none;flex:none;width:520px;height:6px;border-radius:3px}
+.rg-t{white-space:pre}
+.rg-hnext{margin-left:28px;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.rg-hnext b{color:var(--text);font-weight:600}
+.rg-poster{-webkit-flex:none;flex:none;width:190px;height:285px;object-fit:cover;border-radius:14px;box-shadow:0 16px 40px rgba(0,0,0,.5)}
+.rg-rule{height:1px;background:var(--raised);margin:30px 0 24px}
+.rg-grid{display:-webkit-flex;display:flex;-webkit-flex-wrap:wrap;flex-wrap:wrap;gap:18px}
+.rg-card{width:426px;height:168px;padding:16px 18px;border-radius:14px;background:var(--panel);border:2px solid var(--raised);color:var(--text);overflow:hidden}
+.rg-card.on{border-color:var(--accent2)}
+.rg-card.focus{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.rg-top{display:-webkit-flex;display:flex;align-items:center;gap:12px}
+.rg-logo{-webkit-flex:none;flex:none;width:72px;height:42px;border-radius:8px;background:rgba(255,255,255,.08);display:-webkit-flex;display:flex;align-items:center;justify-content:center;overflow:hidden}
+.rg-logo img{max-width:62px;max-height:34px;object-fit:contain}
+.rg-logo.big{width:112px;height:64px;border-radius:12px}
+.rg-logo.big img{max-width:96px;max-height:52px}
+.rg-init{font-size:15px;font-weight:800}
+.rg-nm{min-width:0;-webkit-flex:1;flex:1}
+.rg-name{font-size:17px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rg-when{font-size:14px;color:var(--muted);margin-top:1px;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.rg-kind{-webkit-flex:none;flex:none;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:800;letter-spacing:.6px;text-transform:uppercase;background:rgba(255,255,255,.1);color:var(--muted)}
+.rg-meta .rg-kind{font-size:16px;padding:3px 12px}
+.rg-kind.k-m{background:rgba(180,140,255,.16);color:#cdb4ff}.rg-kind.k-n{background:rgba(242,179,61,.16);color:#f7cf7d}.rg-kind.k-s{background:rgba(61,220,151,.16);color:#86ecc0}.rg-kind.k-c{background:rgba(255,126,182,.16);color:#ffb3d3}.rg-kind.k-d{background:rgba(51,201,225,.16);color:#8ee3f0}
+.rg-prog{font-size:20px;font-weight:700;margin-top:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.rg-barrow{display:-webkit-flex;display:flex;align-items:center;gap:10px;margin-top:8px}
+.rg-bar{-webkit-flex:1;flex:1;height:4px;border-radius:2px;background:rgba(255,255,255,.12);overflow:hidden}
+.rg-bar i{display:block;height:100%;border-radius:inherit;background:var(--accent2)}
+.rg-until{font-size:15px;color:var(--muted);white-space:nowrap}
+.rg-next{font-size:15px;color:var(--muted);margin-top:10px;white-space:pre;overflow:hidden;text-overflow:ellipsis}
+.rg-card.focus .rg-when,.rg-card.focus .rg-until,.rg-card.focus .rg-next{color:var(--on-accent-dim)}
+.rg-card.focus .rg-kind{background:rgba(11,14,26,.16);color:var(--on-accent)}
+.rg-card.focus .rg-bar{background:rgba(11,14,26,.2)}
+.rg-card.focus .rg-bar i{background:var(--on-accent)}
+.rg-keys{margin-top:auto;display:-webkit-flex;display:flex;align-items:center;gap:30px;font-size:19px;color:var(--muted);white-space:pre}
+.rg-more{margin-left:auto}
+body.mv-open .rgrid{display:none!important}
 /* guide header: current group above the channel column */
 .guide-head{height:50px}
 .guide-group{width:470px;flex:none;display:block;padding:0 0 0 20px;margin:0;border-radius:0;line-height:50px;font-size:24px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:none}
@@ -1436,15 +1555,18 @@ body.focus-ring .on-card.focus .on-art{box-shadow:0 0 0 5px var(--accent),0 0 0 
 .on-empty p{font-size:26px;color:var(--muted);max-width:1100px;margin:0 auto;line-height:1.4}
 body.onnow-open:not(.full) #clock{text-shadow:0 2px 10px rgba(0,0,0,.85),0 0 2px rgba(0,0,0,.9)}
 /* Guide row size (Settings > Guide): a little taller rows, with text and logos to match. */
+/* Text size still counts with taller rows (discussion #36: Small and Medium looked the same): --tsd moves these. */
+body.ts-s{--tsd:-4px}
+body.ts-l{--tsd:3px}
 body.gr-l{--grow:112px}
-body.gr-l .gp,body.gr-l .gp .gt{font-size:26px}
-body.gr-l .gp .gs{font-size:20px}
-body.gr-l .gch .n{font-size:28px}
+body.gr-l .gp,body.gr-l .gp .gt{font-size:26px;font-size:calc(26px + var(--tsd, 0px))}
+body.gr-l .gp .gs{font-size:20px;font-size:calc(20px + var(--tsd, 0px))}
+body.gr-l .gch .n{font-size:28px;font-size:calc(28px + var(--tsd, 0px))}
 body.gr-l .gch .num{font-size:26px}
 body.gr-xl{--grow:124px}
-body.gr-xl .gp,body.gr-xl .gp .gt{font-size:28px}
-body.gr-xl .gp .gs{font-size:21px}
-body.gr-xl .gch .n{font-size:30px}
+body.gr-xl .gp,body.gr-xl .gp .gt{font-size:28px;font-size:calc(28px + var(--tsd, 0px))}
+body.gr-xl .gp .gs{font-size:21px;font-size:calc(21px + var(--tsd, 0px))}
+body.gr-xl .gch .n{font-size:30px;font-size:calc(30px + var(--tsd, 0px))}
 body.gr-xl .gch .num{font-size:28px;width:62px}
 body.gr-xl .gch .logo{width:112px;height:66px}
 body.gr-xl .gch .n{white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-height:1.12}
@@ -1792,6 +1914,7 @@ body.pal-terminal .opt.focus .ol,body.pal-terminal .set-nav.active div.on,body.p
 .saver .at-tr{right:120px;top:100px;text-align:right}
 .saver .at-tl{left:120px;top:96px}
 .saver .at-bl{left:120px;bottom:110px}
+.saver .at-br{right:120px;bottom:110px;text-align:right}
 .saver .sv-move[data-drift=corner]{transition:opacity 1.5s ease}
 .saver .at-top{left:0;width:1920px;top:150px;text-align:center}
 .saver .at-bottom{left:0;width:1920px;bottom:110px;text-align:center}
@@ -1842,8 +1965,15 @@ body.pal-terminal .opt.focus .ol,body.pal-terminal .set-nav.active div.on,body.p
 .saver .sv-title .sv-kick{color:#8FB0EE;opacity:1;font-size:18px}
 .saver .sv-name{font-size:64px;font-weight:300;margin:10px 0}
 .saver .sv-facts{font-size:24px;font-weight:300;opacity:.75}
-.saver .at-tr.small .sv-time{font-size:90px;letter-spacing:-2px}
-.saver .at-tr.small .sv-date,.saver .sv-corner .sv-date{font-size:20px;margin-top:12px}
+.saver .at-tr.small .sv-time,.saver .sv-move.small .sv-time{font-size:90px;letter-spacing:-2px}
+.saver .at-tr.small .sv-date,.saver .sv-move.small .sv-date,.saver .sv-corner .sv-date{font-size:20px;margin-top:12px}
+/* Weather by the clock (weather.js): an icon and the temperature, under the screensaver's date and after TiviBro's clock. */
+.wx{display:inline-flex;align-items:center;gap:.3em;white-space:nowrap}
+.wx-ico{width:1.1em;height:1.1em;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.wx-clock{margin-left:.7em}
+.saver .sv-wx{margin-top:10px;font-size:34px;opacity:.85}
+.saver .sv-wx:empty{display:none}
+.saver .sv-move.small .sv-wx{font-size:22px}
 /* The bouncing logo's clock: a small one that changes corner every five minutes. */
 @keyframes svCorner{0%,24%{transform:translate(0,0)}25%,49%{transform:translate(1180px,0)}50%,74%{transform:translate(1180px,-720px)}75%,100%{transform:translate(0,-720px)}}
 .saver .sv-corner{position:absolute;left:120px;top:860px;animation:svCorner 1200s steps(1) infinite;will-change:transform;opacity:.7}
@@ -1979,7 +2109,7 @@ body.full .burn-veil{display:none}
 .osd.tl.scrub .bar .tl-label{display:block;position:absolute;bottom:22px;transform:translateX(-50%);white-space:nowrap;font-size:24px;background:rgba(11,14,26,.92);padding:6px 14px;border-radius:8px;border:2px solid var(--accent)}
 /* Multiview (multiview.js): the box with sound is the video (the stage, moved into it); the others are pictures. */
 #mv{position:absolute;top:0;left:0;width:1920px;height:1080px;z-index:6;pointer-events:none}
-body.mv-open #osd,body.mv-open #clock,body.mv-open .qpanel{display:none!important}
+body.mv-open #osd,body.mv-open #clock,body.mv-open .qpanel,body.mv-open .rstrip{display:none!important}
 /* Multiview over the guide (Hold OK > Watch in Multiview): the screen it was opened from goes, as it does from fullscreen.  On an
    Android TV box the page is see-through around the boxes' videos, and the guide showed through over them. */
 body.mv-open #app{visibility:hidden}
@@ -1998,10 +2128,14 @@ body.mv-open #app{visibility:hidden}
 .mv-pip .mv-title{display:none}
 .mv-pip .mv-title+.mv-box .mv-label{bottom:92px}
 .mv-pip .mv-box{border-radius:0}
-.mv-pip .mv-box.on{box-shadow:inset 0 0 0 6px var(--accent,#3ea6ff)}
+/* The big box fills the screen, so a ring around it read as a blue trim on the screen's edges: its name tag lights up
+   instead.  The small box keeps its ring (the rule after this one). */
+.mv-pip .mv-box.on{box-shadow:none}
+.mv-pip .mv-box.on .mv-label{background:var(--accent,#3ea6ff);color:#fff}
 .mv-pip .mv-box+.mv-box{border-radius:12px;box-shadow:0 10px 34px rgba(0,0,0,.6),0 0 0 2px rgba(255,255,255,.22)}
 .mv-pip .mv-box+.mv-box.on{box-shadow:0 10px 34px rgba(0,0,0,.6),0 0 0 6px var(--accent,#3ea6ff)}
-.mv-pip .mv-hints{background:linear-gradient(to top,rgba(0,0,0,.75),rgba(0,0,0,0));padding-top:30px}
+/* Its shade runs to the screen's bottom edge: the hints keep their gap above it as padding, not as the box's offset. */
+.mv-pip .mv-hints{bottom:0;padding:30px 0 14px;background:linear-gradient(to top,rgba(0,0,0,.75),rgba(0,0,0,0))}
 /* The middle of a box with no picture yet: what's happening, and what to press. */
 .mv-mid{display:none;position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);text-align:center;z-index:1;padding:0 30px}
 .mv-mid.wait,.mv-mid.failed,.mv-mid.add{display:block}
@@ -2313,4 +2447,6 @@ body.pal-light.nav-open .sidenav .navsec{color:var(--dim)}
 body.pal-light .navscrim{background:rgba(20,24,34,.35)}
 body.pal-light .modal{background:radial-gradient(ellipse at center,rgba(20,24,34,.35),rgba(20,24,34,.55))}
 body.pal-light kbd.kc{background:var(--raised);border-color:var(--line);color:var(--text)}
+/* The side menu's scrim darkens the screen behind the hints bar, so on a light theme its dark text went faint there. */
+body.pal-light.nav-open .hints{color:rgba(255,255,255,.88)}
 body.pal-light .welcome-note,body.pal-light .set-body .opt.k-status{background:rgba(0,0,0,.035)}

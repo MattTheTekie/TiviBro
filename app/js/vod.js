@@ -1159,7 +1159,13 @@ var Vod = (function () {
     if (!img) artFill(it);
     // '' (not 'visible') shows the picture: 'visible' overrides the hidden screen, and on a box stays drawn over the
     // picture in fullscreen (a column of posters, issue #319).
-    if (row._src !== img) { row._src = img; row._img.style.visibility = img ? '' : 'hidden'; row._img._tries = 0; if (img) row._img.src = img; else row._img.removeAttribute('src'); }
+    if (row._src !== img) {
+      row._src = img; row._img._tries = 0;
+      // A poster that already failed every try this session isn't asked for again: straight to the stand-in (artFill).
+      var dead = img && Net.imageDead && Net.imageDead(img);
+      row._img.style.visibility = img && !dead ? '' : 'hidden';
+      if (img && !dead) row._img.src = img; else { row._img.removeAttribute('src'); if (dead) artFill(row._it); }
+    }
     row._n.textContent = it.ep ? it.label : it.name;
     var d = data[kind], many = d && (!d.keep || Object.keys(d.keep).length > 2) && Object.keys(d.langs || {}).length > 2;
     var id = idOf(it), r = resumeOf(id), show = kind === 'series' && !it.ep;
@@ -1481,12 +1487,17 @@ var Vod = (function () {
      and in Search (discussion #36: several versions of one film told apart).  k: 'movie' or 'series', else the kind open. */
   var catNames = null, catNamesFor = null;
   function catName(it, k) {
-    var d = data[k || kind]; if (!d) return '';
+    var d = data[k || kind], id = it && it.cat; if (id == null) return '';
+    // A title from the helper's search on another playlist keeps its provider's id; the merged list prefixes it.
+    if (d && d.multi && it.pl && String(id).indexOf(it.pl + ':') !== 0) id = it.pl + ':' + id;
+    // That kind isn't loaded (a lean TV searching through the helper): its playlist's own list, if kept this session.
+    if (!d) { var one = sets[k || kind] && sets[k || kind][it.pl || (Store.playlist && Store.playlist.id)]; return one ? nameIn(one.cats, it.cat) : ''; }
     // The other kind (Search): its category's own name (your renames are kept per kind and apply when it's open).
-    if (k && k !== kind) { var c = d.cats.filter(function (x) { return String(x.id) === String(it.cat); })[0]; return c ? c.name : ''; }
+    if (k && k !== kind) return nameIn(d.cats, id);
     if (catNamesFor !== d || catNames !== d._labels) { catNames = catLabels(d); catNamesFor = d; }
-    return catNames[it.cat] || '';
+    return catNames[id] || '';
   }
+  function nameIn(cats, id) { var c = (cats || []).filter(function (x) { return String(x.id) === String(id); })[0]; return c ? c.name : ''; }
 
   // Movies and shows for Search: whatever is loaded (prepare() loads them when Search opens).
   function allItems() {
@@ -1854,7 +1865,7 @@ var Vod = (function () {
     if (!fresh && kind === 'movie' && !it.ep && !info.has(key(it)) && typeof PalmServiceBridge !== 'undefined') { var done = false, go = function () { if (!done) { done = true; itemMenu(it, true); } }; loadInfo(it, null).then(go); setTimeout(go, 3000); return; }
     var id = idOf(it);
     var r = resumeOf(id), mine = E().myList.indexOf(key(it)) >= 0, playable = kind === 'movie' || it.ep, w = isWatched(id);
-    var er = !playable && r && r.ep ? resumeOf(r.ep) : null;
+    var er = !playable && r && r.ep ? resumeOf(r.ep) : null, dl = playable ? downloadedOf(it) : null;
     UI.menu(RAW(it.ep ? it.label : it.name), [
       playable && r && { label: 'Resume', sub: Math.floor(r.pos / 60) + ' min', action: function () { play(it, false); } },
       // A show: straight into the episode you're on, or the next one.
@@ -1872,8 +1883,11 @@ var Vod = (function () {
          beginning next time, as Plex has. */
       r && { label: 'Remove from Continue watching', action: function () { delete E().resume[id]; Store.saveEdits(); relist(); homeChanged(); U.toast(T('Removed from Continue watching')); } },
       playable && (w || r) && { label: 'Mark unwatched', sub: r && !w ? 'Starts from the beginning next time' : '', action: function () { mark(id, false); relist(); homeChanged(); } },
+      // Already downloaded (discussion #36): its copy in Recordings plays from here; one on its way says how far it is.
+      dl && dl.status === 'done' && { label: 'Play the downloaded copy', sub: T('in Recordings, no provider connection'), action: function () { Record.watch(dl, false, function () { open(kind, true); }); } },
+      dl && dl.status === 'recording' && { label: dl.waiting ? T('Waiting to download') : T('Downloading'), sub: T('in Recordings') },
       // To the USB drive (discussion #94), through the helper; an episode can take the rest of its season along.
-      playable && canDownload() && { label: dlShare() ? T('Download to the network share') : dlBox() ? T('Download to this box') : T('Download to the USB drive'),
+      playable && canDownload() && !(dl && (dl.status === 'done' || dl.status === 'recording')) && { label: dlShare() ? T('Download to the network share') : dlBox() ? T('Download to this box') : T('Download to the USB drive'),
         sub: dlShare() || dlBox() ? T('Into {x}.  Uses one of your connections while it downloads.', { x: dlPlace() }) : T('Uses one of your connections while it downloads'), action: function () { download([it]); } },
       it.ep && canDownload() && restOfSeason(it).length > 1 && { label: 'Download the rest of this season', sub: T('{n} episodes, one at a time', { n: restOfSeason(it).length }), action: function () { download(restOfSeason(it)); } }
     ]);
@@ -1892,6 +1906,14 @@ var Vod = (function () {
     var sh = Record.share, sp = Record.space;
     if (dlShare()) return sh.name || sh.host || T('the network share');
     return sp && sp.name || T('the box\'s storage');
+  }
+  /* The download of this movie or episode in Recordings, if any (finished first, then one on its way): matched by the
+     names the download was given (download() below), as the helper keeps no provider ids. */
+  function downloadedOf(it) {
+    if (typeof Record === 'undefined' || !Record.recs) return null;
+    var sh = series, t = it.ep ? (sh && sh.name ? cleanTitle(sh) : 'Show') : cleanTitle(it), ep = it.ep ? 'S' + pad2(it.season) + 'E' + pad2(it.num) : '';
+    var mine = Record.recs.filter(function (r) { return r.dl && r.dl !== 'programme' && r.title === t && (r.ep || '') === ep && (it.ep || !it.year || !r.year || String(r.year) === String(it.year)); });
+    return mine.filter(function (r) { return r.status === 'done'; })[0] || mine.filter(function (r) { return r.status === 'recording'; })[0] || null;
   }
   // This episode and the ones after it in its season, as the list has them.
   function restOfSeason(it) {
@@ -2267,5 +2289,5 @@ var Vod = (function () {
     if (kind === k && catsVL && data[k]) reshow();
   }
   function recats() { if (!catsVL || !data[kind]) return; var c = catsVL.current(), cl = catList(); catsVL.setItems(cl, Math.max(0, cl.findIndex(function (x) { return c && x.id === c.id; }))); }
-  return { withKind: withKind, arrange: arrange, movieTmdb: movieTmdb, recats: recats, catsFor: catsFor, loadCats: loadCats, setCatHidden: setCatHidden, reloadNow: reloadNow, homeApi: function () { return homeApi; }, _test: { plOf: plOf, readOn: readOn, readChip: readChip, mayGrow: mayGrow, countText: countText, moreCat: moreCat, seriesArt: seriesArt, seriesRow: seriesRow, detailsOf: detailsOf, bySub: bySub, shortName: shortName, saveBrowse: saveBrowse, saveNow: saveNow, keptBrowse: keptBrowse, loadKept: loadKept, browseCat: browseCat, trimKept: trimKept, catKey: catKey, touch: touch, loadOne: loadOne, newest: newest, addItems: addItems, placeOf: placeOf, catLang: catLang, byLang: byLang, inFolders: inFolders, forFolders: forFolders, nameSays: nameSays, curCat: function () { var c = catsVL && catsVL.current(); return c ? String(c.id) : ''; }, homeApi: function () { return homeApi; }, catList: catList, itemsFor: itemsFor, catName: catName, trailerOf: trailerOf, tag: tag, view: view, done: done, mark: mark, isWatched: isWatched, openAt: openAt, renderItem: renderItem, itemMenu: itemMenu, markShow: markShow, withKind: withKind }, phone: ForPhone, open: open, stopped: stopped, checkpoint: checkpoint, ended: ended, allItems: allItems, openItem: openItem, prepare: prepare, lean: lean, letGo: letGo, findRemote: findRemote, searchKey: searchKey, portalSearch: portalSearch, titleCount: titleCount, countsFor: countsFor, get searchState() { return searchState(); }, offered: offered, reset: function (fresh) { if (fresh) freshAt = Date.now(); else heldBrowse = {}; gen++; data = { movie: null, series: null }; raw = { movie: null, series: null }; sets = { movie: {}, series: {} }; asking = { movie: null, series: null }; info.clear(); episodes = null; series = null; seriesAsk++; spClose(); } };
+  return { withKind: withKind, catName: catName, arrange: arrange, movieTmdb: movieTmdb, recats: recats, catsFor: catsFor, loadCats: loadCats, setCatHidden: setCatHidden, reloadNow: reloadNow, homeApi: function () { return homeApi; }, _test: { plOf: plOf, readOn: readOn, readChip: readChip, mayGrow: mayGrow, countText: countText, moreCat: moreCat, seriesArt: seriesArt, seriesRow: seriesRow, detailsOf: detailsOf, bySub: bySub, shortName: shortName, saveBrowse: saveBrowse, saveNow: saveNow, keptBrowse: keptBrowse, loadKept: loadKept, browseCat: browseCat, trimKept: trimKept, catKey: catKey, touch: touch, loadOne: loadOne, newest: newest, addItems: addItems, placeOf: placeOf, catLang: catLang, byLang: byLang, inFolders: inFolders, forFolders: forFolders, nameSays: nameSays, curCat: function () { var c = catsVL && catsVL.current(); return c ? String(c.id) : ''; }, homeApi: function () { return homeApi; }, catList: catList, itemsFor: itemsFor, catName: catName, trailerOf: trailerOf, tag: tag, view: view, done: done, mark: mark, isWatched: isWatched, openAt: openAt, renderItem: renderItem, itemMenu: itemMenu, markShow: markShow, withKind: withKind }, phone: ForPhone, open: open, stopped: stopped, checkpoint: checkpoint, ended: ended, allItems: allItems, openItem: openItem, prepare: prepare, lean: lean, letGo: letGo, findRemote: findRemote, searchKey: searchKey, portalSearch: portalSearch, titleCount: titleCount, countsFor: countsFor, get searchState() { return searchState(); }, offered: offered, reset: function (fresh) { if (fresh) freshAt = Date.now(); else heldBrowse = {}; gen++; data = { movie: null, series: null }; raw = { movie: null, series: null }; sets = { movie: {}, series: {} }; asking = { movie: null, series: null }; info.clear(); episodes = null; series = null; seriesAsk++; spClose(); } };
 })();
