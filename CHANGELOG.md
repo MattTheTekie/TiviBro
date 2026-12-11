@@ -4,6 +4,41 @@
 
 <!-- Start each headline with where it applies: [All], [LG webOS], [Android TV], [Phone app] or [Website].  The release notes group by it. -->
 
+- **[All] Screensaver text easier to read on bright looks**: the date, am/pm and weather get a soft shadow, so they stand out over the aurora's bright colours and other light pictures.
+- **[All] Clearer button on the subscription warning**: "Not for this playlist" is now "Don't remind me again" (it comes back once the subscription is renewed).
+
+## 0.6.0 (alpha 305, 2026-12-11)
+
+Pre-release: expect rough edges, and keep a backup before installing.
+
+### New in alpha 305
+
+- **[All] Fix: recording and My media on a NAS share open to guests**: a share with no login was turned away on the newest SMB version; TiviBro now signs in to it the way it accepts.  An older NAS that only speaks SMB1 now says so instead of blaming the share's permissions.
+- **[All] Fix: a channel the TV's decoder refuses on TiviBro's player moves to the TV's own player**: after two refusals it switches by itself and remembers it, instead of flipping between MPEG-TS and HLS.
+- **[All] Fix: Automatic in a channel's Player menu really goes back to automatic**: after the TV's own player was chosen for a channel, Automatic kept starting it on that player.
+- **[LG webOS] Fix: the remote's Guide button opens TiviBro on every input**: on a rooted TV with The TV's Guide button turned on, it now works on HDMI and other inputs too, not only in apps.
+- **[All] Fix: no more boxes in place of symbols**: the arrow by a show's recordings, the dots, hearts and a few other marks now come with TiviBro's own symbol font, so TVs whose fonts lack them draw them too.
+
+## 0.6.0 (alpha 304, 2026-12-10)
+
+Pre-release: expect rough edges, and keep a backup before installing.
+
+### New in alpha 304
+
+- **[All] Fix: a movie's own subtitles keep up with dialogue boost on**: with the sound going through the converter, each line of an MKV's subtitles could arrive after it was due from a far server, so most never showed.  The lines now come from the converter's own reads, well ahead of the picture, and none are lost when a seek or restart lands mid-read.
+- **[Phone app] Sports widget: team logos read with less memory**: a new team's logo is decoded at about the widget's size instead of its full size.
+- **[All] Fix: a far Plex server's movie that runs dry switches to reading ahead the first time**: the switch from the TV's player to the helper could fail as the TV let go of the old stream, and the movie went back to playing as it was and ran dry again.
+
+## 0.6.0 (alpha 303, 2026-12-10)
+
+Pre-release: expect rough edges, and keep a backup before installing.
+
+### New in alpha 303
+
+- **[All] Fix: the screensaver's clock stays on the screen**: its slow glide could take a tall clock block (with the weather or a game) partly off the edge.
+- **[All] Fix: Plex plays the audio track you pick**: a movie played as the file is now plays the track picked in Plex's Audio, and the TV's own player lands on the right one when it leaves out a track it can't play (English 5.1 had played French next to a TrueHD track).
+- **[All] Fix: fewer hiccups on channels whose stream jumps in time**: TiviBro's own player now hops a small hole or a timestamp jump just before reaching it, instead of freezing for most of a second first.
+
 ## 0.6.0 (alpha 302, 2026-12-10)
 
 Pre-release: expect rough edges, and keep a backup before installing.

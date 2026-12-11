@@ -120,6 +120,24 @@ var Player = (function () {
     for (var i = 0; i < b.length; i++) if (b.start(i) > t && b.start(i) - t < 6) return b.start(i);
     return -1;
   }
+  // How much is buffered in the range starting at s (0 when none starts there).
+  function rangeFrom(s) {
+    var b = video.buffered;
+    for (var i = 0; i < b.length; i++) if (b.start(i) === s) return b.end(i) - s;
+    return 0;
+  }
+  /* The hop for tick's 2b: to the next range when one with something in it starts within 6 s, else to the growing
+     range a timestamp jump went to (jumpTarget).  True when it moved the playhead. */
+  function hopAhead(t, now) {
+    var to = nextRangeStart(), why = 'gap';
+    if (!(to > 0 && rangeFrom(to) >= 0.4)) { var jt = video.buffered.length > 1 ? jumpTarget(t) : null; to = jt ? jt.start : -1; why = 'jump'; }
+    if (!(to > 0)) return false;
+    Log.debug('player', 'Hopped a ' + (to - t).toFixed(2) + 's ' + why + ' before the picture stopped');
+    st.arr = null;
+    try { video.currentTime = to + 0.05; } catch (e) {}
+    st.lastMove = now; st.lastT = -1; st.jumps = (st.jumps || 0) + 1;
+    return true;
+  }
   function bufferEnd() {
     if (!video) return 0;
     var b = video.buffered, e = 0;
@@ -979,6 +997,20 @@ var Player = (function () {
       if (kind === 'dash' && detail) cur.dashWhy = String(detail.message || detail).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 120);
       if (conv && !st.started && !conv.played) return convFailed(myToken, kind + ' ' + type + ': ' + detail);
       Log.warn('player', kind + ' engine ' + type + ' error: ' + (detail && detail.message ? detail.message : detail) + (st.started ? '' : ' (before first frame)') + '  ' + cur.url);
+      /* The TV's decoder refused what TiviBro's player fed it (the video element itself in error: "The
+         HTMLMediaElement.error attribute is not null", issue #346's HEVC channels, which play on the TV's own player).
+         Switching between MPEG-TS and HLS doesn't help when it's the picture the decoder can't take: twice in three
+         minutes on a channel that has played (not a provider error), it goes to the TV's own player, and that is remembered
+         for it (playmemo.js). */
+      if (!http && cur.everPlayed && decodeRefused(kind) && cur.live && !cur.timeshift && !cur.tshift && !channelEngine(cur.ch) && engineOk('native') && !syncing() && !boxOn()) {
+        var dnow = Date.now();
+        cur.decodeErrs = (cur.decodeErrs || []).filter(function (x) { return dnow - x < 180000; }); cur.decodeErrs.push(dnow);
+        if (cur.decodeErrs.length >= 2) {
+          Log.info('player', 'The TV\'s decoder refused this channel twice on TiviBro\'s player; switching to the TV\'s own player');
+          cur.decodeErrs = []; cur.noSwap = true; cur.swapFrom = null; cur.retries = 0;
+          useEngine('native'); return start(myToken);
+        }
+      }
       // The server answered with an error before any video.  Twice is worth a quick retry (a
       // connection limit while the last channel hangs up clears in a second or two); after that
       // the next pipeline gets a go rather than a minute of retries on a dead link.
@@ -1147,14 +1179,28 @@ var Player = (function () {
     var it = meta && meta.item, md = it && it.metadata || {};
     return U.lang(md.originalLanguage || (meta && meta.originalLanguage) || '') || '';
   }
+  // The sound track asked for when a movie (re)starts: the one playing before a restart, else the one Plex has picked.
+  function audioWanted() { return (cur && cur.opts && cur.opts.audioPrefer) || (cur && cur.meta && cur.meta.audioPick) || null; }
+  /* The TV player's place for the file's audio track a.  The TV leaves out tracks it can't play (TrueHD, DTS on some
+     TVs), so its list is shorter and the same number is another track: The Grinch's track 2 (English 5.1) was the TV's
+     French.  Counted among the file's playable tracks, checked by language. */
+  function tvTrackFor(a, list) {
+    var fl = (cur.probe && cur.probe.tracks) || [], bad = cur.badTracks || {};
+    if (!fl.length || list.length >= fl.length) return a;
+    var k = 0; for (var i = 0; i < a; i++) if (!bad[i]) k++;
+    var want = U.lang((fl[a] && fl[a].lang) || '');
+    if (list[k] && (!want || !list[k].lang || U.lang(list[k].lang) === want)) return k;
+    for (var j = 0; j < list.length; j++) if (want && U.lang(list[j].lang || '') === want) return j;
+    return k < list.length ? k : a;
+  }
   function preferAudio() {
     if (!eng || !eng.audio || !cur || cur.userAudio || cur.conv) return;
     var list = eng.audio(), s = Store.settings;
     if (list.length < 2) return;
     // The track Convert picked because this TV plays it (the default one it can't).
     if (cur.preferTrack != null) {
-      var pt = list[cur.preferTrack];
-      if (pt && !pt.on) { Log.info('player', 'Audio: track ' + (cur.preferTrack + 1) + ', which this TV can play'); eng.setAudio(cur.preferTrack); }
+      var tv = tvTrackFor(cur.preferTrack, list), pt = list[tv];
+      if (pt && !pt.on) { Log.info('player', 'Audio: track ' + (cur.preferTrack + 1) + ' (the TV\'s ' + (tv + 1) + '), which this TV can play'); eng.setAudio(tv); }
       return;
     }
     if (cur.badTracks) list = list.filter(function (t) { return !cur.badTracks[t.id]; });
@@ -1651,7 +1697,7 @@ var Player = (function () {
         lastPlay[plKey(cur && cur.ch)] = now;
         Log.info('player', 'Playing after ' + (now - st.at) + 'ms with ' + ahead.toFixed(1) + 's buffered' + (ahead < p.prebuffer ? ' (prebuffer timed out)' : '') + (video.videoHeight ? ', ' + video.videoWidth + 'x' + video.videoHeight : '') +
           (cur.dataMs ? ' (first data ' + cur.dataMs + 'ms, first picture ' + (cur.picMs || cur.dataMs) + 'ms)' : ''));
-        if (cur.live && !cur.timeshift && !cur.tshift && window.PlayMemo) { PlayMemo.worked(cur.ch, st.kind, cur.usual); PlayMemo.started(memoHost()); }
+        if (cur.live && !cur.timeshift && !cur.tshift && window.PlayMemo) { if (!channelEngine(cur.ch)) PlayMemo.worked(cur.ch, st.kind, cur.usual); PlayMemo.started(memoHost()); }
         if (bf.length && video.currentTime < first && !cur.startAt) { try { video.currentTime = first + 0.05; } catch (e) {} }
         st.growAt = now;
         if (!cur.live) { st.from = cur.startAt || cur.pos || 0; st.playMs = 0; }
@@ -1708,6 +1754,10 @@ var Player = (function () {
       if (now - st.seekSince < 15000) { st.lastMove = now; return; }
     } else st.seekSince = 0;
 
+    /* 2b. A hole or a timestamp jump right ahead while it plays: hop it before the picture stops.  Waiting for the
+       stall below froze the picture for most of a second at each one, a hiccup every 10 to 20 s on a provider whose
+       clock jumps that often (issue #346). */
+    if (!isFile() && st.started && !st.userPaused && !video.paused && !video.seeking && ahead > 0 && ahead < 0.5 && hopAhead(t, now)) return;
     // 3. Timestamp jump: new video is arriving somewhere else on the timeline.  Follow it.
     if (!isFile() && !st.userPaused && (now - st.lastMove > 500 || ahead < 0.5)) {
       var jt = jumpTarget(t);
@@ -1945,7 +1995,7 @@ var Player = (function () {
       teardown(); st = null;
       state('loading');
       // A far server that ran dry before (spoolFar): through the helper from the start this time.
-      Convert.plan({ url: cur.url, media: cur.media, title: (cur.meta && cur.meta.title) || '', container: item.ext || item.container_extension || '', sync: syncing(), boost: dialogFx(), spool: !!(cur.meta && cur.meta.farServer && spooled[hostOf(cur.url)]), prefer: (cur.opts && cur.opts.audioPrefer) || null })
+      Convert.plan({ url: cur.url, media: cur.media, title: (cur.meta && cur.meta.title) || '', container: item.ext || item.container_extension || '', sync: syncing(), boost: dialogFx(), spool: !!(cur.meta && cur.meta.farServer && spooled[hostOf(cur.url)]), prefer: audioWanted() })
         .then(function (r) { applyPlan(r, my); }, function () { if (my === token) start(my); });
       return;
     }
@@ -2083,7 +2133,7 @@ var Player = (function () {
     var at = Math.max(0.1, position()), item = cur.meta.item || {};
     Log.info('player', 'Ran dry on a far server at ' + Math.round(at) + 's; playing through the helper, which reads ahead');
     video.pause(); state('buffering');
-    Convert.plan({ url: cur.url, media: cur.media, title: cur.meta.title || '', container: item.ext || item.container_extension || '', sync: syncing(), boost: dialogFx(), spool: true }).then(function (r) {
+    Convert.plan({ url: cur.url, media: cur.media, title: cur.meta.title || '', container: item.ext || item.container_extension || '', sync: syncing(), boost: dialogFx(), spool: true , prefer: audioWanted() }).then(function (r) {
       if (my !== token || !cur) return;
       if (!r || !r.conv) { Log.info('player', 'The helper can\'t read it ahead; refilling as before'); return; }
       spooled[hostOf(cur.url)] = 1;
@@ -2110,7 +2160,7 @@ var Player = (function () {
     function again() {
       if (my !== token || !cur) return;
       var at = Math.max(0, position());
-      Convert.plan({ url: cur.url, media: cur.media, title: (cur.meta && cur.meta.title) || '', container: item.ext || item.container_extension || '', sync: syncing(), boost: dialogFx() }).then(function (r) {
+      Convert.plan({ url: cur.url, media: cur.media, title: (cur.meta && cur.meta.title) || '', container: item.ext || item.container_extension || '', sync: syncing(), boost: dialogFx() , prefer: audioWanted() }).then(function (r) {
         if (my !== token || !cur) return;
         if (!r || r.offer) return silent();
         Log.info('player', 'Sound: ' + what + ' found while playing; restarting at ' + Math.round(at) + 's with the converter');
@@ -2187,8 +2237,10 @@ var Player = (function () {
     // A movie the TV refused as it is (rescue()): playing it as it is again can't work; say what it holds instead.
     if (cur.rescued && !conv.played) { Log.warn('player', 'Converted stream did not start either (' + why + ')'); cur.conv = null; return giveUp(my); }
     /* The TV's decoders still held by the player before (issue #233: HLS gave way to the converted stream within a
-       second, and webOS said it had no SourceBuffer left): once, a moment later, before giving up the conversion. */
-    if (/limit of SourceBuffer/i.test(why) && !conv.sbRetry) {
+       second, and webOS said it had no SourceBuffer left; a far Plex server's movie switched from the TV's player to
+       the helper's read-ahead, and webOS closed the new stream's SourceBuffer as it let the old one go): once, a
+       moment later, before giving up the conversion. */
+    if (/limit of SourceBuffer|removed from the parent media source/i.test(why) && !conv.sbRetry) {
       conv.sbRetry = true;
       Log.info('player', 'The TV\'s decoders were still busy with the player before; starting the converted sound again in a moment');
       teardown();
@@ -2310,11 +2362,20 @@ var Player = (function () {
     try { if (video && video.volume !== g) video.volume = g; } catch (e) {}
     if (boxOn() && typeof Platform !== 'undefined' && Platform.box && Platform.box.volume) Platform.box.volume(g);
   }
+  /* Back to Automatic forgets what played the channel before too (issue #346: after the TV's own player was
+     chosen, Automatic kept starting on it, since that is what had played it).  A chosen player isn't learnt either
+     (the worked() call when it starts playing). */
   function setChannelEngine(ch, v) {
     if (!ch) return;
     var m = Store.edits.engineFor || (Store.edits.engineFor = {});
-    if (v === 'native' || v === 'mse') m[ch.k] = v; else delete m[ch.k];
+    if (v === 'native' || v === 'mse') m[ch.k] = v; else { delete m[ch.k]; if (window.PlayMemo) PlayMemo.worked(ch, '', ''); }
     Store.saveEdits();
+  }
+  // TiviBro's own player's video element in error (the TV's decoder refused the stream), not a network problem.
+  function decodeRefused(kind) {
+    if (kind === 'native' || !video) return false;
+    var e = video.error;
+    return !!(e && (e.code === 3 || e.code === 4));
   }
   function streamFormat(ch) { var m = ch && Store.edits.streamFmt; return m && (m[ch.k] === 'hls' || m[ch.k] === 'ts') ? m[ch.k] : ''; }
   function setStreamFormat(ch, v) {
